@@ -3,8 +3,7 @@ package dev.cubism.seam;
 import com.mojang.datafixers.util.Pair;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
-import net.minecraft.world.entity.vehicle.minecart.AbstractMinecart;
-import net.minecraft.world.entity.vehicle.minecart.NewMinecartBehavior;
+import net.minecraft.world.entity.vehicle.AbstractMinecart;
 import net.minecraft.world.level.block.state.properties.RailShape;
 import net.minecraft.world.level.block.BaseRailBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -23,7 +22,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.portal.TeleportTransition;
+import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -73,7 +72,7 @@ public final class SeamCrossing {
 	 * A minecart on its way from the rail before an edge to the rail across it, see {@link #guideAcross}.
 	 * {@code velocity} is the level velocity of the cart per block of its steps, which it gets back on the rail across.
 	 */
-	private record Guide(TeleportTransition arrival, double speed, double velocity) {}
+	private record Guide(DimensionTransition arrival, double speed, double velocity) {}
 
 	private static final Map<AbstractMinecart, Guide> GUIDED = new WeakHashMap<>();
 	/**
@@ -92,7 +91,7 @@ public final class SeamCrossing {
 			return;
 		}
 		List<Entity> crossing = new ArrayList<>();
-		List<TeleportTransition> transitions = new ArrayList<>();
+		List<DimensionTransition> transitions = new ArrayList<>();
 		// landsOn can wait for a chunk to load, and the tasks that run meanwhile add entities to the level.
 		List<Entity> entities = new ArrayList<>();
 		level.getAllEntities().forEach(entities::add);
@@ -125,7 +124,7 @@ public final class SeamCrossing {
 			if (GravityLock.locked(entity)) {
 				continue;
 			}
-			TeleportTransition onRail = railHandoff(level, layout, entity, region);
+			DimensionTransition onRail = railHandoff(level, layout, entity, region);
 			if (onRail != null) {
 				// The cart turns over the edge as any body, and travels the gap to the rail across from there.
 				AbstractMinecart cart = (AbstractMinecart) entity;
@@ -135,14 +134,14 @@ public final class SeamCrossing {
 				double horizontal = cart.getDeltaMovement().horizontalDistance();
 				GUIDED.put(cart, new Guide(onRail, step, step > 1.0E-4 ? horizontal / step : 1.0));
 				if (LoadTrace.active()) {
-					LoadTrace.event("cart " + cart.getId() + " guided to " + onRail.position() + " from step " + step + " velocity " + horizontal);
+					LoadTrace.event("cart " + cart.getId() + " guided to " + onRail.pos() + " from step " + step + " velocity " + horizontal);
 				}
 				crossing.add(entity);
 				// The speed along the rail goes on along the rail across. Turned with the body it pointed up or down, and
 				// the client stopped the rolling sound until the next update.
-				Turned turned = turned(layout, entity, SeamInteraction.regionFace(layout, onRail.position().x, onRail.position().z));
-				transitions.add(new TeleportTransition(level, turned.position(), onRail.deltaMovement().scale(cart.getDeltaMovement().horizontalDistance()),
-					turned.yRot(), turned.xRot(), TeleportTransition.DO_NOTHING));
+				Turned turned = turned(layout, entity, SeamInteraction.regionFace(layout, onRail.pos().x, onRail.pos().z));
+				transitions.add(new DimensionTransition(level, turned.position(), onRail.speed().scale(cart.getDeltaMovement().horizontalDistance()),
+					turned.yRot(), turned.xRot(), DimensionTransition.DO_NOTHING));
 				continue;
 			}
 			Vec3 center = entity.getBoundingBox().getCenter();
@@ -155,15 +154,15 @@ public final class SeamCrossing {
 				continue;
 			}
 			face = layout.crossingTarget(region, face, center.x, center.y, center.z);
-			TeleportTransition transition = transition(level, layout, entity, face);
-			if (spectator || face == SeamLayout.SPACE || layout.crossingFace(center.x, center.y, center.z, FORCED_MARGIN) >= 0 || landsOn(level, entity, transition.position())) {
+			DimensionTransition transition = transition(level, layout, entity, face);
+			if (spectator || face == SeamLayout.SPACE || layout.crossingFace(center.x, center.y, center.z, FORCED_MARGIN) >= 0 || landsOn(level, entity, transition.pos())) {
 				crossing.add(entity);
 				transitions.add(transition);
 			}
 		}
 		for (int i = 0; i < crossing.size(); i++) {
 			Entity entity = crossing.get(i);
-			Vec3 to = transitions.get(i).position();
+			Vec3 to = transitions.get(i).pos();
 			int toFace = SeamInteraction.regionFace(layout, to.x, to.z);
 			if (toFace == SeamLayout.SPACE) {
 				((GravityEntityAccess) entity).cubism$setSpaceFace(SeamInteraction.regionFace(layout, entity.getX(), entity.getZ()));
@@ -172,98 +171,25 @@ public final class SeamCrossing {
 			// own turned transition after the vehicle, so that a rider keeps its view.
 			List<Entity> passengers = new ArrayList<>();
 			entity.getIndirectPassengers().forEach(passengers::add);
-			List<TeleportTransition> passengerTransitions = new ArrayList<>();
+			List<DimensionTransition> passengerTransitions = new ArrayList<>();
 			for (Entity passenger : passengers) {
-				passengerTransitions.add(transition(level, layout, passenger, toFace).transitionAsPassenger());
+				passengerTransitions.add(transition(level, layout, passenger, toFace));
 				if (LoadTrace.active()) {
 					LoadTrace.event(String.format(Locale.ROOT, "server: vehicle %d crosses %s -> %s, passenger %d %s -> %s",
-						entity.getId(), entity.position(), to, passenger.getId(), passenger.position(), passengerTransitions.getLast().position()));
+						entity.getId(), entity.position(), to, passenger.getId(), passenger.position(), passengerTransitions.getLast().pos()));
 				}
 			}
-			if (entity instanceof AbstractMinecart cart && cart.getBehavior() instanceof NewMinecartBehavior behavior) {
-				carrySteps(layout, cart, behavior, SeamInteraction.regionFace(layout, entity.getX(), entity.getZ()), toFace, transitions.get(i));
-			}
-			stopPath(entity.teleport(transitions.get(i)));
-			// Vanilla sends a rider the teleport of its vehicle at once, between the position updates of every few ticks.
-			// The client eased the vehicle to it and then stood still until the next update, a bob in the ride. The
-			// updates start again from this tick. The client of the experimental minecart physics eases through every
-			// update in three ticks: an update one tick after the last held one step alone, and the cart slowed to a third.
-			if (!passengers.isEmpty() && !(entity instanceof AbstractMinecart cart && cart.getBehavior() instanceof NewMinecartBehavior)) {
-				entity.syncPosition = true;
+			stopPath(entity.changeDimension(transitions.get(i)));
+			if (!passengers.isEmpty()) {
+				entity.hasImpulse = true;
 			}
 			for (int j = 0; j < passengers.size(); j++) {
-				TeleportTransition passengerTransition = passengerTransitions.get(j);
+				DimensionTransition passengerTransition = passengerTransitions.get(j);
 				// The client of a rider turns its look when the vehicle arrives in the new region (CubeFlight.carriedAcross).
 				// A rotation packet from here came before the vehicle and turned the view a tick early.
-				stopPath(passengers.get(j).teleport(passengerTransition));
+				stopPath(passengers.get(j).changeDimension(passengerTransition));
 			}
 		}
-	}
-
-	/**
-	 * The steps of the experimental minecart physics that this tick went, which the client eases through, move with the
-	 * cart into the new region, and the place on the rail across ends them. Steps in two regions eased the cart through
-	 * the void between them.
-	 */
-	private static void carrySteps(SeamLayout layout, AbstractMinecart cart, NewMinecartBehavior behavior, int from, int to, TeleportTransition end) {
-		int[] m = layout.motion(from, to);
-		boolean flipped = cart.isFlipped();
-		behavior.lerpSteps.replaceAll(step -> turnedStep(m, step, cart));
-		// The client eases on from where it drew the cart to this end, and does not go to the place of the teleport.
-		Vec3 last = behavior.lerpSteps.isEmpty() ? end.position() : behavior.lerpSteps.getLast().position();
-		if (behavior.lerpSteps.isEmpty() || last.distanceToSqr(end.position()) > 1.0E-10) {
-			// The cart points along the way across the gap between the two rails, as on a slope.
-			Vec3 across = end.position().subtract(last);
-			float[] rotation = across.horizontalDistanceSqr() > 1.0E-10 ? stepRotation(across, flipped) : new float[] {end.yRot(), end.xRot()};
-			behavior.lerpSteps.add(new NewMinecartBehavior.MinecartStep(end.position(), end.deltaMovement(), rotation[0], rotation[1], (float) Math.max(across.length(), 1.0E-3)));
-		}
-	}
-
-	/**
-	 * A step of the experimental minecart physics moved into another face region, with the cart pointing the same way.
-	 * The step turns about the middle of the cart, as the cart does (see {@link #turned}). About its feet the steps came
-	 * out 0.35 blocks from the cart, and the cart went back and forth between them.
-	 * <p>
-	 * The client does not know {@code isFlipped} of the server, but a wrong one reverses the step and then the turned
-	 * step back, which gives the same step.
-	 */
-	public static NewMinecartBehavior.MinecartStep turnedStep(int[] m, NewMinecartBehavior.MinecartStep step, AbstractMinecart cart) {
-		boolean flipped = cart.isFlipped();
-		float yRot = flipped ? step.yRot() - 180.0F : step.yRot();
-		float xRot = flipped ? -step.xRot() : step.xRot();
-		double yaw = Math.toRadians(180.0F - yRot);
-		double pitch = Math.toRadians(xRot);
-		Vec3 facing = SeamInteraction.rotate(m, new Vec3(Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch), Math.sin(yaw) * Math.cos(pitch)));
-		Vec3 heading = facing.horizontal();
-		// A cart that goes at the edge points straight up or down in the new region, and the yaw of the rest was noise:
-		// the cart spun from step to step. Up goes on away from the edge, as over the top of it.
-		if (heading.lengthSqr() < 1.0E-6) {
-			heading = SeamInteraction.rotate(m, new Vec3(0.0, -1.0, 0.0)).horizontal().scale(Math.signum(facing.y));
-		}
-		// The pitch is the one of the turned facing. The pitch of a rail is at most 45 degrees, but a turned one is up
-		// to 90: held to 45, the cart lay flatter than its way near the edge and then tipped over at the crossing.
-		float yRotTurned = stepYaw(heading);
-		float xRotTurned = (float) Math.toDegrees(Math.asin(Math.clamp(facing.y, -1.0, 1.0)));
-		return new NewMinecartBehavior.MinecartStep(turnedFeet(m, cart, step.position()), SeamInteraction.rotate(m, step.movement()),
-			flipped ? yRotTurned + 180.0F : yRotTurned, flipped ? -xRotTurned : xRotTurned, step.weight());
-	}
-
-	/** The feet of {@code entity} at {@code feet} moved by the face motion {@code m} about its middle, as {@link #turned} turns a body. */
-	public static Vec3 turnedFeet(int[] m, Entity entity, Vec3 feet) {
-		double halfHeight = entity.getBbHeight() / 2.0;
-		return SeamInteraction.move(m, feet.add(0.0, halfHeight, 0.0)).subtract(0.0, halfHeight, 0.0);
-	}
-
-	/** The yaw of the experimental minecart physics for a cart that moves along {@code direction}. */
-	private static float stepYaw(Vec3 direction) {
-		return 180.0F - (float) Math.toDegrees(Math.atan2(direction.z, direction.x));
-	}
-
-	/** The yaw and pitch of the experimental minecart physics for a cart that moves along {@code direction}. */
-	private static float[] stepRotation(Vec3 direction, boolean flipped) {
-		float yRot = stepYaw(direction);
-		float xRot = Math.clamp((float) Math.toDegrees(Math.atan2(direction.y, direction.horizontalDistance())), -45.0F, 45.0F);
-		return flipped ? new float[] {yRot + 180.0F, -xRot} : new float[] {yRot, xRot};
 	}
 
 	/**
@@ -273,7 +199,7 @@ public final class SeamCrossing {
 	 * half of the last rail, where the cart stopped against the next face, and keeps the speed, turned to point away
 	 * from the edge.
 	 */
-	public static @Nullable TeleportTransition railHandoff(ServerLevel level, SeamLayout layout, Entity entity, int region) {
+	public static @Nullable DimensionTransition railHandoff(ServerLevel level, SeamLayout layout, Entity entity, int region) {
 		if (!(entity instanceof AbstractMinecart cart)) {
 			return null;
 		}
@@ -281,10 +207,12 @@ public final class SeamCrossing {
 		if (velocity.horizontalDistanceSqr() < 1.0E-6) {
 			return null;
 		}
-		BlockPos rail = cart.getCurrentBlockPosOrRailBelow();
+		BlockPos rail = cart.blockPosition();
 		if (!BaseRailBlock.isRail(level.getBlockState(rail))) {
-			// The experimental physics moves the cart to the end of the last rail before it finds no rail after it.
-			BlockPos behind = BlockPos.containing(cart.position().subtract(velocity.horizontal().normalize().scale(0.5)));
+			rail = rail.below();
+		}
+		if (!BaseRailBlock.isRail(level.getBlockState(rail))) {
+			BlockPos behind = BlockPos.containing(cart.position().subtract(new Vec3(velocity.x, 0.0, velocity.z).normalize().scale(0.5)));
 			rail = BaseRailBlock.isRail(level.getBlockState(behind)) ? behind : behind.below();
 		}
 		BlockState state = level.getBlockState(rail);
@@ -299,7 +227,7 @@ public final class SeamCrossing {
 				continue;
 			}
 			BlockPos next = rail.offset(exit.getX(), 0, exit.getZ());
-			TeleportTransition handoff = null;
+			DimensionTransition handoff = null;
 			// The next rail can be a block up or down, as on a slope. A rail on this face there is plain track.
 			for (BlockPos cell : List.of(next.above(), next, next.below())) {
 				if (layout.insideWedge(cell.getX(), cell.getY(), cell.getZ())) {
@@ -322,7 +250,7 @@ public final class SeamCrossing {
 	 * owner face, within a block of the owner position, that has an exit toward the edge. The nearest one to the turned
 	 * cart wins.
 	 */
-	private static @Nullable TeleportTransition railAcross(ServerLevel level, SeamLayout layout, AbstractMinecart cart, int region, BlockPos cell, Vec3i exit) {
+	private static @Nullable DimensionTransition railAcross(ServerLevel level, SeamLayout layout, AbstractMinecart cart, int region, BlockPos cell, Vec3i exit) {
 		BlockPos owner = SeamInteraction.loadedOwner(level, layout, cell);
 		if (owner == null || owner == cell) {
 			return null;
@@ -354,16 +282,16 @@ public final class SeamCrossing {
 		// The cart keeps its yaw relative to the direction it moves in, so its flipped state stays right. The yaw of the
 		// experimental physics turns the other way.
 		float turn = (float) Math.toDegrees(Math.atan2(away.z, away.x) - Math.atan2(exit.getZ(), exit.getX()));
-		float yRot = cart.getYRot() + (cart.getBehavior() instanceof NewMinecartBehavior ? -turn : turn);
+		float yRot = cart.getYRot() + turn;
 		// The cart arrives where the turn put it along the rail, but not closer to the edge than the end of the rail.
 		RailShape shape = railShape(level.getBlockState(best));
 		double along = (turned.x - best.getX() - 0.5) * away.x + (turned.z - best.getZ() - 0.5) * away.z;
 		along = Math.clamp(along, -RAIL_EDGE_INSET, 0.5);
 		double x = best.getX() + 0.5 + away.x * along;
 		double z = best.getZ() + 0.5 + away.z * along;
-		return new TeleportTransition(level, new Vec3(x, best.getY() + 0.0625 + railHeight(shape, x - best.getX(), z - best.getZ()), z),
+		return new DimensionTransition(level, new Vec3(x, best.getY() + 0.0625 + railHeight(shape, x - best.getX(), z - best.getZ()), z),
 			// The way on from the rail end, which the guide gives the speed of the cart when it gets there.
-			new Vec3(away.x, 0.0, away.z), yRot, cart.getXRot(), TeleportTransition.DO_NOTHING);
+			new Vec3(away.x, 0.0, away.z), yRot, cart.getXRot(), DimensionTransition.DO_NOTHING);
 	}
 
 	/** The way away from the edge on the face {@code to}, for something that comes from the face {@code from}: the down of {@code from}, turned. */
@@ -390,7 +318,7 @@ public final class SeamCrossing {
 	/** The side of the rail at {@code across} that faces the edge it shares with the face of {@code from}. */
 	public static Direction towardEdge(SeamLayout layout, BlockPos from, BlockPos across) {
 		Vec3 away = awayFromEdge(layout, layout.faceIndexAt(from.getX()), layout.faceIndexAt(across.getX()));
-		return Direction.getApproximateNearest(-away.x, 0.0, -away.z);
+		return Direction.getNearest(-away.x, 0.0, -away.z);
 	}
 
 	/**
@@ -409,8 +337,8 @@ public final class SeamCrossing {
 	/** The two sides of a rail of {@code shape} that it ends on. */
 	private static List<Direction> railEnds(RailShape shape) {
 		Pair<Vec3i, Vec3i> exits = AbstractMinecart.exits(shape);
-		return List.of(Direction.getApproximateNearest(exits.getFirst().getX(), 0.0, exits.getFirst().getZ()),
-			Direction.getApproximateNearest(exits.getSecond().getX(), 0.0, exits.getSecond().getZ()));
+		return List.of(Direction.getNearest(exits.getFirst().getX(), 0.0, exits.getFirst().getZ()),
+			Direction.getNearest(exits.getSecond().getX(), 0.0, exits.getSecond().getZ()));
 	}
 
 	/** Turns the rail at {@code pos} to connect on its side {@code side}, when it can (see {@link #railCanMeet}). */
@@ -506,7 +434,7 @@ public final class SeamCrossing {
 			return null;
 		}
 		Vec3 way = railWay(shape);
-		Vec3 flat = way.horizontal().normalize();
+		Vec3 flat = new Vec3(way.x, 0.0, way.z).normalize();
 		Vec3 along = way.normalize();
 		// On a 45 degree rail under straight gravity this is the horizontal slideSpeed of vanilla.
 		double pull = gravity.dot(along) * 2.0 * slideSpeed;
@@ -536,43 +464,23 @@ public final class SeamCrossing {
 		if (guide == null) {
 			return -1.0;
 		}
-		TeleportTransition arrival = guide.arrival();
+		DimensionTransition arrival = guide.arrival();
 		double speed = guide.speed() < MIN_GUIDE_SPEED ? Math.min(guide.speed() + GUIDE_ACCELERATION, MIN_GUIDE_SPEED) : guide.speed();
-		Vec3 way = arrival.position().subtract(cart.position());
+		Vec3 way = arrival.pos().subtract(cart.position());
 		double left = way.length();
 		if (left <= speed) {
 			GUIDED.remove(cart);
-			guidedStep(cart, way);
-			cart.setPos(arrival.position());
+			cart.setPos(arrival.pos());
 			// The cart goes on at the speed it crossed the gap with, away from the edge.
-			cart.setDeltaMovement(arrival.deltaMovement().scale(speed * guide.velocity()));
+			cart.setDeltaMovement(arrival.speed().scale(speed * guide.velocity()));
 			cart.setYRot(arrival.yRot());
 			return 1.0 - left / speed;
 		}
 		GUIDED.put(cart, new Guide(arrival, speed, guide.velocity()));
 		Vec3 step = way.scale(speed / left);
-		guidedStep(cart, step);
 		cart.setPos(cart.position().add(step));
 		cart.setDeltaMovement(step);
-		if (cart.getBehavior() instanceof NewMinecartBehavior) {
-			float[] rotation = stepRotation(step, cart.isFlipped());
-			cart.setYRot(rotation[0]);
-			cart.setXRot(rotation[1]);
-		}
 		return 0.0;
-	}
-
-	/**
-	 * Adds the move of a guided cart of the experimental physics to the steps that the client eases through, weighted
-	 * by its length as the physics weights its steps. A tick without steps went to the client as one step of weight 1,
-	 * and the step of the tick that got to the rail weighed only the part of the physics. The client shares out its
-	 * time by weight: the cart crawled over the gap and then jumped forward by two steps.
-	 */
-	private static void guidedStep(AbstractMinecart cart, Vec3 move) {
-		if (cart.getBehavior() instanceof NewMinecartBehavior behavior && move.lengthSqr() > 1.0E-10) {
-			float[] rotation = stepRotation(move, cart.isFlipped());
-			behavior.lerpSteps.add(new NewMinecartBehavior.MinecartStep(cart.position().add(move), move, rotation[0], rotation[1], (float) move.length()));
-		}
 	}
 
 	/**
@@ -739,9 +647,9 @@ public final class SeamCrossing {
 	/** Where a crossing to another face puts an entity: its position, velocity and look in the region of that face. */
 	public record Turned(Vec3 position, Vec3 velocity, float yRot, float xRot) {}
 
-	private static TeleportTransition transition(ServerLevel level, SeamLayout layout, Entity entity, int toFace) {
+	private static DimensionTransition transition(ServerLevel level, SeamLayout layout, Entity entity, int toFace) {
 		Turned turned = turned(layout, entity, toFace);
-		return new TeleportTransition(level, turned.position(), turned.velocity(), turned.yRot(), turned.xRot(), TeleportTransition.DO_NOTHING);
+		return new DimensionTransition(level, turned.position(), turned.velocity(), turned.yRot(), turned.xRot(), DimensionTransition.DO_NOTHING);
 	}
 
 	public static Turned turned(SeamLayout layout, Entity entity, int toFace) {

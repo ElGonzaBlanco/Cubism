@@ -19,7 +19,6 @@ import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.RandomState;
-import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
 import net.minecraft.world.level.levelgen.synth.NormalNoise;
 import net.minecraft.world.level.levelgen.structure.StructureSet;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
@@ -59,7 +58,7 @@ public final class StructureVerifier {
 	private volatile boolean failed;
 
 	public StructureVerifier(
-		RegistryAccess registries, Holder<NoiseGeneratorSettings> settings, HolderGetter<NormalNoise> noises, MultiNoiseBiomeSource biomes,
+		RegistryAccess registries, Holder<NoiseGeneratorSettings> settings, HolderGetter<NormalNoise.NoiseParameters> noises, MultiNoiseBiomeSource biomes,
 		HolderLookup<StructureSet> sets, CubeSettings cube, long seed, StructureTemplateManager templates, LevelHeightAccessor heights
 	) {
 		this.layout = new SeamLayout(cube.diameterChunks());
@@ -69,13 +68,13 @@ public final class StructureVerifier {
 		// The generator is new because it keeps the sea level of the first layout that it sees.
 		this.generator = new NoiseBasedChunkGenerator(biomes, settings);
 		CubePlanetMath.setEdgeRounding(cube.edgeRounding());
-		RandomState random = RandomState.create(noises, seed, settings.value());
+		RandomState random = RandomState.create(settings.value(), noises, seed);
 		((SeamRandomState) (Object) random).cubism$enableSeams(this.layout);
 		if (cube.shiftsClimate()) {
 			RandomStateAccessor router = (RandomStateAccessor) (Object) random;
 			router.cubism$setRouter(CubeDensityFunctions.withClimateShift(router.cubism$getRouter(), cube.temperature(), cube.humidity()));
 		}
-		this.state = ChunkGeneratorStructureState.createForNormal(random, seed, ChunkPos.ZERO, biomes, sets);
+		this.state = ChunkGeneratorStructureState.createForNormal(random, seed, biomes, sets);
 		StructureMargins.register(this.state, this.layout);
 	}
 
@@ -84,7 +83,7 @@ public final class StructureVerifier {
 		Path directory = Files.createTempDirectory("cubism-verify");
 		try (LevelStorageSource.LevelStorageAccess access = LevelStorageSource.createDefault(directory).createAccess("verify")) {
 			FallbackResourceManager data = new FallbackResourceManager(PackType.SERVER_DATA, "minecraft");
-			data.push(ServerPacksSource.createVanillaPackSource().fullResources());
+			data.push(ServerPacksSource.createVanillaPackSource());
 			return new StructureTemplateManager(
 				data,
 				access, DataFixers.getDataFixer(), registries.lookupOrThrow(Registries.BLOCK)
@@ -103,7 +102,7 @@ public final class StructureVerifier {
 		}
 		try {
 			return SeamLayout.withActive(this.layout, () -> {
-				Climate.Sampler climate = this.state.randomState().createClimateSampler(SamplerContext.builder().enableCaches().build());
+				Climate.Sampler climate = this.state.randomState().sampler();
 				return FoldedStarts.startOf(set, this.generator, this.registries, this.state, this.templates, Level.OVERWORLD, this.heights, climate, chunkX, chunkZ) != null;
 			});
 		} catch (RuntimeException e) {

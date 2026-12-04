@@ -14,14 +14,11 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.protocol.game.ClientboundMoveMinecartPacket;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.BaseRailBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.vehicle.minecart.AbstractMinecart;
-import net.minecraft.world.entity.vehicle.minecart.NewMinecartBehavior;
-import net.minecraft.world.entity.vehicle.minecart.OldMinecartBehavior;
+import net.minecraft.world.entity.vehicle.AbstractMinecart;
 import net.minecraft.world.phys.Vec3;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
@@ -56,46 +53,30 @@ public abstract class ClientPacketListenerMixin {
 		LoadTraceClient.CHUNK_PACKETS.incrementAndGet();
 	}
 
-	@Inject(method = "handleMovePlayer", at = @At(value = "INVOKE", target = "Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/network/PacketProcessor;)V", shift = At.Shift.AFTER))
+	@Inject(method = "handleMovePlayer", at = @At(value = "INVOKE", target = "Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/util/thread/BlockableEventLoop;)V", shift = At.Shift.AFTER))
 	private void cubism$traceMovePlayer(net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket packet, CallbackInfo ci) {
 		if (LoadTrace.active()) {
-			LoadTrace.event("client: player position packet " + packet.change().position() + " passenger=" + net.minecraft.client.Minecraft.getInstance().player.isPassenger());
+			LoadTrace.event("client: player position packet " + packet.getX() + "," + packet.getY() + "," + packet.getZ() + " passenger=" + net.minecraft.client.Minecraft.getInstance().player.isPassenger());
 		}
 	}
 
-	@Inject(method = "handleTeleportEntity", at = @At(value = "INVOKE", target = "Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/network/PacketProcessor;)V", shift = At.Shift.AFTER))
+	@Inject(method = "handleTeleportEntity", at = @At(value = "INVOKE", target = "Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/util/thread/BlockableEventLoop;)V", shift = At.Shift.AFTER))
 	private void cubism$traceTeleportEntity(net.minecraft.network.protocol.game.ClientboundTeleportEntityPacket packet, CallbackInfo ci) {
 		if (LoadTrace.active()) {
-			LoadTrace.event("client: teleport entity " + packet.id() + " to " + packet.change().position());
+			LoadTrace.event("client: teleport entity " + packet.getId() + " to " + packet.getX() + "," + packet.getY() + "," + packet.getZ());
 		}
 	}
 
-	@WrapOperation(method = "setValuesFromPositionPacket", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;setPos(Lnet/minecraft/world/phys/Vec3;)V"))
-	private static void cubism$carryOldPosition(Entity entity, Vec3 pos, Operation<Void> original) {
-		Vec3 before = entity.position();
-		Vec3 oldBefore = entity.oldPosition();
-		original.call(entity, pos);
-		cubism$crossed = cubism$carried(entity, before, oldBefore);
-	}
-
-	@WrapOperation(method = "setValuesFromPositionPacket", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;setOldPosAndRot(Lnet/minecraft/world/phys/Vec3;FF)V"))
-	private static void cubism$setCarriedOldPosition(Entity entity, Vec3 oldPos, float yRot, float xRot, Operation<Void> original) {
-		if (cubism$crossed == null) {
-			original.call(entity, oldPos, yRot, xRot);
-		} else {
-			cubism$easeFrom(entity, cubism$crossed, yRot, xRot);
-		}
-		cubism$crossed = null;
-	}
-
-	@WrapOperation(method = "handleEntityPositionSync", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;snapTo(Lnet/minecraft/world/phys/Vec3;FF)V"))
-	private void cubism$carryOldPositionOnSync(Entity entity, Vec3 pos, float yRot, float xRot, Operation<Void> original) {
-		Vec3 before = entity.position();
-		Vec3 oldBefore = entity.oldPosition();
-		original.call(entity, pos, yRot, xRot);
-		CrossingCarts.Carried carried = cubism$carried(entity, before, oldBefore);
+	@WrapOperation(method = "handleMovePlayer", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/player/Player;setPos(DDD)V"))
+	private void cubism$carryOldPositionOnMove(
+		net.minecraft.world.entity.player.Player player, double x, double y, double z, Operation<Void> original
+	) {
+		Vec3 before = player.position();
+		Vec3 oldBefore = new Vec3(player.xo, player.yo, player.zo);
+		original.call(player, x, y, z);
+		CrossingCarts.Carried carried = cubism$carried(player, before, oldBefore);
 		if (carried != null) {
-			cubism$easeFrom(entity, carried, yRot, xRot);
+			cubism$easeFrom(player, carried, player.getYRot(), player.getXRot());
 		}
 	}
 
@@ -106,25 +87,28 @@ public abstract class ClientPacketListenerMixin {
 	 */
 	@Unique
 	private static void cubism$easeFrom(Entity entity, CrossingCarts.Carried carried, float yRot, float xRot) {
-		if (entity == Minecraft.getInstance().player || entity.isLocalInstanceAuthoritative()) {
-			entity.setOldPosAndRot(carried.old(), yRot, xRot);
+		if (entity == Minecraft.getInstance().player || entity.isControlledByLocalInstance()) {
+			entity.xo = carried.old().x;
+			entity.yo = carried.old().y;
+			entity.zo = carried.old().z;
+			entity.yRotO = yRot;
+			entity.xRotO = xRot;
 			return;
 		}
 		Vec3 target = entity.position();
 		entity.setPos(carried.position());
-		entity.setOldPosAndRot(carried.old(), yRot, xRot);
-		// The experimental minecart physics eases on through its steps, and the steps the server sends next end where
-		// it put the cart. Eased to that place, the cart went back a block on the steps that were left, and the rider bobbed.
+		entity.xo = carried.old().x;
+		entity.yo = carried.old().y;
+		entity.zo = carried.old().z;
+		entity.yRotO = yRot;
+		entity.xRotO = xRot;
 		if (entity instanceof AbstractMinecart cart) {
-			if (cart.getBehavior() instanceof NewMinecartBehavior) {
-				return;
-			}
 			CrossingCarts.easing(cart, carried.railWay());
 		}
-		entity.moveOrInterpolateTo(target, entity.getYRot(), entity.getXRot());
+		entity.lerpTo(target.x, target.y, target.z, entity.getYRot(), entity.getXRot(), 3);
 	}
 
-	@Inject(method = {"handleTeleportEntity", "handleEntityPositionSync"}, at = @At("TAIL"))
+	@Inject(method = "handleTeleportEntity", at = @At("TAIL"))
 	private void cubism$endRiderCarry(CallbackInfo ci) {
 		cubism$riderCarried = false;
 	}
@@ -143,44 +127,8 @@ public abstract class ClientPacketListenerMixin {
 		}
 	}
 
-	/** Vanilla puts the last position of the rider on the new one, and the camera stood still for a tick. */
-	@WrapOperation(method = {"handleTeleportEntity", "handleEntityPositionSync"}, at = @At(value = "INVOKE", target = "Lnet/minecraft/client/player/LocalPlayer;setOldPosAndRot()V"))
-	private void cubism$keepCarriedRider(LocalPlayer player, Operation<Void> original) {
-		if (!cubism$riderCarried) {
-			original.call(player);
-		}
-		cubism$riderCarried = false;
-	}
+	// shortcut: 1.21.1 handleMovePlayer uses absMoveTo instead of setOldPosAndRot().
 
-	/**
-	 * Steps of the experimental minecart physics in another region than the steps before them are of a crossing that
-	 * the cart drawn here has not reached yet, see {@link CrossingCarts#crossWhenThere}. They go back into the region
-	 * of the cart until it gets there.
-	 */
-	@Inject(method = "handleMinecartAlongTrack", at = @At(value = "INVOKE", target = "Ljava/util/List;addAll(Ljava/util/Collection;)Z", shift = At.Shift.AFTER))
-	private void cubism$holdMinecartSteps(ClientboundMoveMinecartPacket packet, CallbackInfo ci, @Local AbstractMinecart cart, @Local NewMinecartBehavior behavior) {
-		SeamLayout layout = SeamLayout.of(cart.level());
-		int count = packet.lerpSteps().size();
-		if (layout == null || count == 0) {
-			return;
-		}
-		List<NewMinecartBehavior.MinecartStep> steps = behavior.lerpSteps;
-		int first = steps.size() - count;
-		Vec3 last = first > 0 ? steps.get(first - 1).position()
-			: !behavior.currentLerpSteps.isEmpty() ? behavior.currentLerpSteps.getLast().position() : cart.position();
-		Vec3 next = steps.get(first).position();
-		int from = SeamInteraction.regionFace(layout, last.x, last.z);
-		int to = SeamInteraction.regionFace(layout, next.x, next.z);
-		if (from >= 0 && to >= 0 && from != to) {
-			CrossingCarts.holdCrossing(cart, from, to);
-		}
-		int[] back = CrossingCarts.heldMotionBack(cart, layout);
-		if (back != null) {
-			for (int i = first; i < steps.size(); i++) {
-				steps.set(i, SeamCrossing.turnedStep(back, steps.get(i), cart));
-			}
-		}
-	}
 
 	/**
 	 * Where the entity was and its old position, carried into the new region, or null when the move from
@@ -193,25 +141,17 @@ public abstract class ClientPacketListenerMixin {
 		// A minecart eases to the positions the server sent over the next ticks, and the teleport does not stop that.
 		// The cart then went on to a target in the old region: back to it, or on a line through the void between them.
 		if (m != null) {
-			entity.getInterpolation().cancel();
-			// The client draws a cart of the experimental physics up to three ticks behind the server, before the edge.
-			// Moved to the new region at once, it went on along its steps past the diagonal there: it lay flat on the
-			// wall of the edge, and the rider sat out of it. It stays and crosses when it gets there.
-			if (entity instanceof AbstractMinecart cart && cart.getBehavior() instanceof NewMinecartBehavior && !cart.isLocalInstanceAuthoritative()) {
-				CrossingCarts.holdCrossing(cart, SeamInteraction.regionFace(layout, before.x, before.z), SeamInteraction.regionFace(layout, entity.getX(), entity.getZ()));
-				// Vanilla puts the last position of the rider on its place now, and the camera stood still for a tick.
-				cubism$riderCarried = entity.hasIndirectPassenger(Minecraft.getInstance().player);
-				return new CrossingCarts.Carried(before, oldBefore, null);
-			}
 			cubism$carryRider(entity, SeamInteraction.regionFace(layout, before.x, before.z), SeamInteraction.regionFace(layout, entity.getX(), entity.getZ()), before.y + entity.getBbHeight() / 2.0);
 		}
 		double maxSqr = MAX_CROSSING_JUMP * MAX_CROSSING_JUMP;
 		// A new entity has no old position yet: it is at the origin.
-		Vec3 turned = m == null ? null : SeamCrossing.turnedFeet(m, entity, before);
+		double halfHeight = entity.getBbHeight() / 2.0;
+		Vec3 turned = m == null ? null : SeamInteraction.move(m, before.add(0.0, halfHeight, 0.0)).subtract(0.0, halfHeight, 0.0);
 		if (turned == null || turned.distanceToSqr(entity.position()) > maxSqr || oldBefore.distanceToSqr(before) > maxSqr) {
 			return null;
 		}
-		return new CrossingCarts.Carried(turned, SeamCrossing.turnedFeet(m, entity, oldBefore), cubism$turnedRail(m, entity, before));
+		Vec3 turnedOld = SeamInteraction.move(m, oldBefore.add(0.0, halfHeight, 0.0)).subtract(0.0, halfHeight, 0.0);
+		return new CrossingCarts.Carried(turned, turnedOld, cubism$turnedRail(m, entity, before));
 	}
 
 	/**
@@ -220,7 +160,7 @@ public abstract class ClientPacketListenerMixin {
 	 */
 	@Unique
 	private static @Nullable Vec3 cubism$turnedRail(int[] m, Entity entity, Vec3 before) {
-		if (!(entity instanceof AbstractMinecart cart) || !(cart.getBehavior() instanceof OldMinecartBehavior)) {
+		if (!(entity instanceof AbstractMinecart cart)) {
 			return null;
 		}
 		// The way of vanilla, from the front to the back, but by the shape: a point 0.3 blocks along can be past the rail.

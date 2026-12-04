@@ -19,7 +19,6 @@ import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
-import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
 import net.minecraft.world.level.levelgen.structure.Structure;
@@ -79,7 +78,7 @@ public final class FoldedStarts {
 				if (fold.to != face) {
 					continue;
 				}
-				BoundingBox strip = fold.strip(host.getMinY(), host.getMaxY());
+				BoundingBox strip = fold.strip(host.getMinBuildHeight(), host.getMaxBuildHeight());
 				if (!strip.isInside(hostMiddle)) {
 					continue;
 				}
@@ -99,7 +98,7 @@ public final class FoldedStarts {
 		// An underground structure folds about a hinge at its depth (see SeamFold.Fold#atDepth), so the flat place of this chunk
 		// moves along the edge normal by twice the depth. The window spans all depths down to the bottom of the cube, or
 		// in the Nether all heights up to the roof.
-		int deepest = layout.nether ? -layout.openHeight : Math.min(r, layout.surfaceY - host.getMinY());
+		int deepest = layout.nether ? -layout.openHeight : Math.min(r, layout.surfaceY - host.getMinBuildHeight());
 		BlockPos hostMiddle = new BlockPos(host.getPos().getMiddleBlockX(), 0, host.getPos().getMiddleBlockZ());
 		BlockPos deepFlat = fold.atDepth(deepest).inverse(hostMiddle);
 		int minChunkX = Math.floorDiv(Math.min(flat.getX(), deepFlat.getX()) - REACH, 16);
@@ -117,8 +116,8 @@ public final class FoldedStarts {
 				}
 				for (StructureStart source : startsOf(generator, registries, state, templates, level, host, chunkX, chunkZ)) {
 					StructureStart copy = copy(source, layout, fold, strip, host.getPos(), registries, templates);
-					if (copy != null && manager.getStartForStructure(source.getStructure(), host) == null) {
-						manager.setStartForStructure(source.getStructure(), copy, host);
+					if (copy != null && manager.getStartForStructure(net.minecraft.core.SectionPos.bottomOf(host), source.getStructure(), host) == null) {
+						manager.setStartForStructure(net.minecraft.core.SectionPos.bottomOf(host), source.getStructure(), copy, host);
 					}
 				}
 			}
@@ -151,14 +150,14 @@ public final class FoldedStarts {
 				return null;
 			}
 			BoundingBox inside = intersection(folded, strip);
-			visible = visible == null ? inside : BoundingBox.encapsulating(visible, inside);
+			visible = visible == null ? inside : BoundingBox.encapsulatingBoxes(List.of(visible, inside)).orElse(visible);
 			pieces.add(foldedPiece);
 		}
 		if (visible == null) {
 			return null;
 		}
 		BlockPos center = visible.getCenter();
-		if (ChunkPos.containing(center).x() != host.x() || ChunkPos.containing(center).z() != host.z()) {
+		if (new ChunkPos(center).x != host.x || new ChunkPos(center).z != host.z) {
 			return null;
 		}
 		StructureStart copy = new StructureStart(source.getStructure(), host, 0, new PiecesContainer(pieces));
@@ -235,14 +234,25 @@ public final class FoldedStarts {
 		// Mineshaft and fortress pieces do not read from the resource manager.
 		StructurePieceSerializationContext context = new StructurePieceSerializationContext(null, registries, templates);
 		CompoundTag tag = piece.createTag(context);
-		tag.store("BB", BoundingBox.CODEC, folded);
-		int facing = tag.getIntOr("O", -1);
-		if (facing != -1) {
-			tag.putInt("O", fold.rotation().rotate(Direction.from2DDataValue(facing)).get2DDataValue());
+		tag.putIntArray("BB", new int[] {folded.minX(), folded.minY(), folded.minZ(), folded.maxX(), folded.maxY(), folded.maxZ()});
+		if (tag.contains("O", net.minecraft.nbt.Tag.TAG_INT)) {
+			tag.putInt("O", fold.rotation().rotate(Direction.from2DDataValue(tag.getInt("O"))).get2DDataValue());
 		}
-		tag.read("D", Direction.LEGACY_ID_CODEC_2D).ifPresent(direction -> tag.store("D", Direction.LEGACY_ID_CODEC_2D, fold.rotation().rotate(direction)));
-		tag.read("Entrances", BoundingBox.CODEC.listOf()).ifPresent(entrances ->
-			tag.store("Entrances", BoundingBox.CODEC.listOf(), entrances.stream().map(fold::apply).toList()));
+		if (tag.contains("D", net.minecraft.nbt.Tag.TAG_INT)) {
+			tag.putInt("D", fold.rotation().rotate(Direction.from2DDataValue(tag.getInt("D"))).get2DDataValue());
+		}
+		if (tag.contains("Entrances", net.minecraft.nbt.Tag.TAG_LIST)) {
+			net.minecraft.nbt.ListTag entrances = tag.getList("Entrances", net.minecraft.nbt.Tag.TAG_INT_ARRAY);
+			net.minecraft.nbt.ListTag rotated = new net.minecraft.nbt.ListTag();
+			for (int i = 0; i < entrances.size(); i++) {
+				int[] bb = entrances.getIntArray(i);
+				if (bb.length == 6) {
+					BoundingBox r = fold.apply(new BoundingBox(bb[0], bb[1], bb[2], bb[3], bb[4], bb[5]));
+					rotated.add(new net.minecraft.nbt.IntArrayTag(new int[] {r.minX(), r.minY(), r.minZ(), r.maxX(), r.maxY(), r.maxZ()}));
+				}
+			}
+			tag.put("Entrances", rotated);
+		}
 		return piece.getType().load(context, tag);
 	}
 
@@ -279,9 +289,9 @@ public final class FoldedStarts {
 		ResourceKey<Level> level, LevelHeightAccessor heights, int chunkX, int chunkZ
 	) {
 		Map<Long, List<StructureStart>> cache = STARTS.computeIfAbsent(state, key -> new ConcurrentHashMap<>());
-		return cache.computeIfAbsent(ChunkPos.pack(chunkX, chunkZ), key -> {
+		return cache.computeIfAbsent(ChunkPos.asLong(chunkX, chunkZ), key -> {
 			List<StructureStart> starts = new ArrayList<>();
-			Climate.Sampler climate = state.randomState().createClimateSampler(SamplerContext.builder().enableCaches().build());
+			Climate.Sampler climate = state.randomState().sampler();
 			for (Holder<StructureSet> set : state.possibleStructureSets()) {
 				StructureStart start = startOf(set, generator, registries, state, templates, level, heights, climate, chunkX, chunkZ);
 				if (start != null && (start.getStructure().type() == StructureType.JIGSAW || start.getStructure().type() == StructureType.MINESHAFT
@@ -328,7 +338,7 @@ public final class FoldedStarts {
 			Structure structure = selected.structure().value();
 			Predicate<Holder<Biome>> validBiome = structure.biomes()::contains;
 			StructureStart start = structure.generate(
-				selected.structure(), level, registries, generator, generator.getBiomeSource(), climate, state.randomState(),
+				registries, generator, generator.getBiomeSource(), state.randomState(),
 				templates, state.getLevelSeed(), new ChunkPos(chunkX, chunkZ), 0, heights, validBiome
 			);
 			if (start.isValid()) {

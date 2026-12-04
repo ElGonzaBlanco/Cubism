@@ -10,7 +10,6 @@ import net.minecraft.core.Holder;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
-import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
 import net.minecraft.world.level.levelgen.structure.BuiltinStructureSets;
 import net.minecraft.world.level.levelgen.structure.StructureSet;
 import org.jspecify.annotations.Nullable;
@@ -45,8 +44,8 @@ public abstract class ChunkGeneratorStructureStateMixin {
 		SeamLayout layout = StructureMargins.layout(state);
 		if (layout != null && layout.nether && NetherComplexes.isComplex(structureSet.value())) {
 			return CompletableFuture.completedFuture(
-				NetherComplexes.positions(layout, state.getLevelSeed(), structureSet.value(), this.biomeSource.createResolver(
-					state.randomState().createClimateSampler(SamplerContext.builder().enableCaches().build()))));
+				NetherComplexes.positions(layout, state.getLevelSeed(), structureSet.value(), (x, y, z, climate) ->
+					this.biomeSource.getNoiseBiome(x, y, z, state.randomState().sampler())));
 		}
 		if (layout == null || !structureSet.is(BuiltinStructureSets.STRONGHOLDS)) {
 			return rings;

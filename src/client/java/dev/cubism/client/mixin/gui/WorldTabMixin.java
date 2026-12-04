@@ -30,7 +30,7 @@ public abstract class WorldTabMixin extends GridLayoutTab {
 	/** The row spacing of the World tab. */
 	@Unique private static final int ROW_SPACING = 8;
 
-	@Shadow @Final CreateWorldScreen this$0;
+	@Shadow @Final CreateWorldScreen field_42182;
 	@Unique private @Nullable Layout cubism$seedRow;
 	@Unique private boolean cubism$seedHidden;
 	@Unique private @Nullable ScreenRectangle cubism$rectangle;
@@ -43,7 +43,7 @@ public abstract class WorldTabMixin extends GridLayoutTab {
 	private Layout cubism$hideSeedForCube(Font font, LayoutElement element, Component label, Operation<Layout> original) {
 		Layout seedRow = original.call(font, element, label);
 		this.cubism$seedRow = seedRow;
-		this.this$0.getUiState().addListener(data -> {
+		this.field_42182.getUiState().addListener(data -> {
 			Holder<WorldPreset> preset = data.getWorldType().preset();
 			boolean visible = preset == null || !preset.is(CubismMod.CUBE_PRESET);
 			seedRow.visitWidgets(widget -> {

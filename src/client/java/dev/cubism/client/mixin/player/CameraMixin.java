@@ -1,6 +1,5 @@
 package dev.cubism.client.mixin.player;
 
-import dev.cubism.client.compat.BarrelRoll;
 import dev.cubism.client.CubeFlight;
 import dev.cubism.client.render.SeamRenderer;
 import dev.cubism.seam.SeamCrossing;
@@ -19,7 +18,6 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.AxisAngle4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
-import org.joml.Vector3fc;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import org.spongepowered.asm.mixin.Final;
@@ -52,9 +50,9 @@ public abstract class CameraMixin {
 	/** A seam crossing moves the entity less than this far from where the face motion puts it, in blocks. */
 	@Unique private static final double SEAM_TURN_MAX_JUMP = 8.0;
 
-	@Shadow @Final private static Vector3fc FORWARDS;
-	@Shadow @Final private static Vector3fc UP;
-	@Shadow @Final private static Vector3fc LEFT;
+	@Shadow @Final private static Vector3f FORWARDS;
+	@Shadow @Final private static Vector3f UP;
+	@Shadow @Final private static Vector3f LEFT;
 
 	@Shadow private Entity entity;
 	@Shadow private float eyeHeight;
@@ -63,28 +61,8 @@ public abstract class CameraMixin {
 	@Shadow @Final private Vector3f forwards;
 	@Shadow @Final private Vector3f up;
 	@Shadow @Final private Vector3f left;
-	@Shadow private int matrixPropertiesDirty;
 
 	@Shadow protected abstract void setPosition(double x, double y, double z);
-
-	/**
-	 * The probe gives the sky color, the sun angle and the lightmap the local time at the point it samples. It samples
-	 * the point the sky of the cube reads, or the shader pack mixes two local times near an edge.
-	 */
-	@ModifyArg(method = "tick", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/attribute/EnvironmentAttributeProbe;tick(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/phys/Vec3;)V"), index = 1)
-	private Vec3 cubism$probeAtTimeFocus(Vec3 position) {
-		SeamLayout layout = SeamLayout.of(this.entity.level());
-		return layout == null ? position : layout.ownerStorage(CubeFlight.timeFocus(this.entity, 1.0F));
-	}
-
-	/** The extractor of the lightmap reads the probe of the camera. For the lightmap of a face it gets the probe of that face. */
-	@Inject(method = "attributeProbe", at = @At("RETURN"), cancellable = true)
-	private void cubism$faceProbe(CallbackInfoReturnable<net.minecraft.world.attribute.EnvironmentAttributeProbe> cir) {
-		var probe = dev.cubism.client.render.FaceLightmaps.probeOverride();
-		if (probe != null) {
-			cir.setReturnValue(probe);
-		}
-	}
 
 	@Unique private Entity cubism$lastEntity;
 	@Unique private final Quaternionf cubism$correction = new Quaternionf();
@@ -115,8 +93,11 @@ public abstract class CameraMixin {
 	@Unique private boolean cubism$eyeFull = true;
 	@Unique private static final double EYE_EASE_OUT = 0.15;
 
-	@Inject(method = "alignWithEntity", at = @At("HEAD"))
-	private void cubism$updateFrameRotation(float partialTicks, CallbackInfo ci) {
+	@Inject(method = "setup", at = @At("HEAD"))
+	private void cubism$updateFrameRotation(
+		net.minecraft.world.level.BlockGetter level, Entity entity, boolean detached, boolean thirdPersonReverse, float partialTicks, CallbackInfo ci
+	) {
+		this.entity = entity;
 		float now = this.entity.tickCount + partialTicks;
 		this.cubism$viewBefore = this.cubism$lastView;
 		this.cubism$lastView = this.cubism$view;
@@ -238,7 +219,7 @@ public abstract class CameraMixin {
 				// The front view of vanilla looks back at the entity, and the last rotation holds that view.
 				boolean mirrored = Minecraft.getInstance().options.getCameraType().isMirrored();
 				// The camera holds the roll of the Do a Barrel Roll mod, which the crossing keeps. The correction eases only the face turn.
-				float roll = BarrelRoll.rolling(this.entity) ? BarrelRoll.roll(this.entity) : 0.0F;
+				float roll = 0.0F;
 				Quaternionf view = new Quaternionf(airTurn).mul(mirrored ? CubeFlight.rolledView(yRot + 180.0F, -xRot, roll) : CubeFlight.rolledView(yRot, xRot, roll));
 				this.cubism$correction.set(shown.mul(view.conjugate()));
 				CubeFlight.traceLine(String.format(java.util.Locale.ROOT, "  seam correction=%.2f deg", Math.toDegrees(this.cubism$correction.angle())));
@@ -303,24 +284,14 @@ public abstract class CameraMixin {
 			FORWARDS.rotate(this.rotation, this.forwards);
 			UP.rotate(this.rotation, this.up);
 			LEFT.rotate(this.rotation, this.left);
-			this.matrixPropertiesDirty |= 3;
 		}
 	}
 
-	@Inject(method = "alignWithEntity", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;setPosition(DDD)V", shift = At.Shift.AFTER))
-	private void cubism$placeEyeInFrame(float partialTicks, CallbackInfo ci) {
+	@Inject(method = "setup", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;setPosition(DDD)V", shift = At.Shift.AFTER))
+	private void cubism$placeEyeInFrame(
+		net.minecraft.world.level.BlockGetter level, Entity entity, boolean detached, boolean thirdPersonReverse, float partialTicks, CallbackInfo ci
+	) {
 		this.cubism$placeEye(partialTicks, this.entity.getPosition(partialTicks));
-	}
-
-	/**
-	 * Vanilla puts the camera of a rider in a cart of the experimental physics on the place the cart eases through,
-	 * with the eye straight up. Over an edge the eye then stood off the up of the curve: the view moved to the side
-	 * while the cart moved, and for three ticks of each update of the server for a cart that stood still.
-	 */
-	@WrapOperation(method = "alignWithEntity", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;setPosition(Lnet/minecraft/world/phys/Vec3;)V"))
-	private void cubism$placeCartEyeInFrame(Camera camera, Vec3 position, Operation<Void> original, float partialTicks) {
-		original.call(camera, position);
-		this.cubism$placeEye(partialTicks, position.subtract(0.0, Mth.lerp(partialTicks, this.eyeHeightOld, this.eyeHeight), 0.0));
 	}
 
 	/** Places the eye of an entity with its feet at {@code feet} along the up of its frame. */

@@ -16,7 +16,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
-import net.minecraft.world.level.BlockAndLightGetter;
+import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.SignalGetter;
@@ -38,12 +38,22 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(Level.class)
-public abstract class LevelMixin implements CubeTimeLevel, BlockAndLightGetter, SignalGetter {
+public abstract class LevelMixin implements CubeTimeLevel, BlockAndTintGetter, SignalGetter {
 	@Shadow
 	private int skyDarken;
 
 	@Unique
 	private CubeTime.@Nullable State cubism$cubeTime;
+
+	@Inject(method = "<init>", at = @At("RETURN"))
+	private void cubism$initCubeTime(CallbackInfo ci) {
+		CubeTime.init((Level) (Object) this);
+	}
+
+	@ModifyReturnValue(method = "getDayTime", at = @At("RETURN"))
+	private long cubism$forcedDayTime(long dayTime) {
+		return this.cubism$cubeTime != null && this.cubism$cubeTime.isForced() ? this.cubism$cubeTime.forcedDayTime() : dayTime;
+	}
 
 	@Override
 	public CubeTime.@Nullable State cubism$cubeTime() {
@@ -173,7 +183,7 @@ public abstract class LevelMixin implements CubeTimeLevel, BlockAndLightGetter, 
 	@Unique
 	private @Nullable BlockPos cubism$clientOwner(BlockPos pos) {
 		Level level = (Level) (Object) this;
-		return level.isClientSide() ? this.cubism$loadedOwner(SeamLayout.of(level), pos) : null;
+		return level.isClientSide ? this.cubism$loadedOwner(SeamLayout.of(level), pos) : null;
 	}
 
 	/**
@@ -265,7 +275,7 @@ public abstract class LevelMixin implements CubeTimeLevel, BlockAndLightGetter, 
 			BlockState state = this.getBlockState(nearReal);
 			if (state.is(Blocks.COMPARATOR)) {
 				if (nearOwner != null) {
-					level.neighborChanged(state, nearReal, changedBlock, null, false);
+					level.neighborChanged(nearReal, changedBlock, pos);
 				}
 			} else if (state.isRedstoneConductor(level, nearReal)) {
 				BlockPos far = near.relative(direction);
@@ -276,7 +286,7 @@ public abstract class LevelMixin implements CubeTimeLevel, BlockAndLightGetter, 
 				BlockPos farReal = farOwner == null ? far : farOwner;
 				BlockState farState = this.getBlockState(farReal);
 				if (farState.is(Blocks.COMPARATOR)) {
-					level.neighborChanged(farState, farReal, changedBlock, null, false);
+					level.neighborChanged(farReal, changedBlock, pos);
 				}
 			}
 		}
@@ -289,7 +299,7 @@ public abstract class LevelMixin implements CubeTimeLevel, BlockAndLightGetter, 
 	@Unique
 	private boolean cubism$clientOutside(BlockPos pos) {
 		Level level = (Level) (Object) this;
-		if (!level.isClientSide() || SeamInteraction.predicting()) {
+		if (!level.isClientSide || SeamInteraction.predicting()) {
 			return false;
 		}
 		SeamLayout layout = SeamLayout.of(level);
@@ -348,7 +358,7 @@ public abstract class LevelMixin implements CubeTimeLevel, BlockAndLightGetter, 
 			this.cubism$seamsResolved = this.cubism$serverSeams != null
 				|| !(level.getChunkSource().getGenerator() instanceof NoiseBasedChunkGenerator generator && SeamLayout.isSeam(generator));
 		}
-		if (this.cubism$serverSeams == null && SeamInteraction.predicting() && ((Level) (Object) this).isClientSide()) {
+		if (this.cubism$serverSeams == null && SeamInteraction.predicting() && ((Level) (Object) this).isClientSide) {
 			return SeamLayout.of((Level) (Object) this);
 		}
 		return this.cubism$serverSeams;

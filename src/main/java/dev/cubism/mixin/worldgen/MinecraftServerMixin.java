@@ -5,15 +5,13 @@ import dev.cubism.worldgen.CubePregen;
 import dev.cubism.worldgen.CubeSettings;
 import dev.cubism.worldgen.PlanetMap;
 import dev.cubism.cube.SeamLayout;
-import net.minecraft.core.GlobalPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.progress.LevelLoadListener;
-import net.minecraft.util.Util;
+import net.minecraft.server.level.progress.ChunkProgressListener;
+import net.minecraft.Util;
 import net.minecraft.world.level.ChunkPos;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -30,15 +28,7 @@ public abstract class MinecraftServerMixin {
 	private static final Logger cubism$LOGGER = LoggerFactory.getLogger("cubism");
 
 	@Shadow
-	@Final
-	private static long PREPARE_LEVELS_DEFAULT_DELAY_NANOS;
-
-	@Shadow
 	private long nextTickTimeNanos;
-
-	@Shadow
-	@Final
-	private LevelLoadListener levelLoadListener;
 
 	@Unique
 	private boolean cubism$newWorld;
@@ -55,9 +45,6 @@ public abstract class MinecraftServerMixin {
 	@Shadow
 	public abstract boolean isRunning();
 
-	@Shadow
-	protected abstract GlobalPos selectLevelLoadFocusPos();
-
 	@Inject(method = "loadLevel", at = @At("HEAD"))
 	private void cubism$traceLoadLevel(CallbackInfo ci) {
 		// A dedicated server has no client to start the trace.
@@ -71,7 +58,7 @@ public abstract class MinecraftServerMixin {
 	}
 
 	/** Spawn is chosen only when the world is new. Pre-generation runs only then. */
-	@Inject(method = "createLevels", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/MinecraftServer;setInitialSpawn(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/level/storage/ServerLevelData;ZZLnet/minecraft/server/level/progress/LevelLoadListener;)V"))
+	@Inject(method = "createLevels", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/MinecraftServer;setInitialSpawn(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/level/storage/ServerLevelData;ZZ)V"))
 	private void cubism$markNewWorld(CallbackInfo ci) {
 		this.cubism$newWorld = true;
 		LoadTrace.event("server: new world, choosing the spawn");
@@ -88,7 +75,7 @@ public abstract class MinecraftServerMixin {
 		SeamLayout layout = SeamLayout.of(this.overworld());
 		if (layout != null) {
 			CubeSettings settings = CubeSettings.of(this.overworld().getChunkSource().getGenerator());
-			LoadTrace.event("server: createLevels done, cube " + settings + ", spawn " + this.selectLevelLoadFocusPos().pos());
+			LoadTrace.event("server: createLevels done, cube " + settings + ", spawn " + this.overworld().getSharedSpawnPos());
 		} else {
 			LoadTrace.event("server: createLevels done, not a cube world");
 		}
@@ -99,7 +86,7 @@ public abstract class MinecraftServerMixin {
 	 * steps, and the load listener shows the progress. A world that stops before this is done loads normally after.
 	 */
 	@Inject(method = "prepareLevels", at = @At("HEAD"))
-	private void cubism$pregenerate(CallbackInfo ci) {
+	private void cubism$pregenerate(ChunkProgressListener listener, CallbackInfo ci) {
 		ServerLevel level = this.overworld();
 		SeamLayout layout = SeamLayout.of(level);
 		if (layout == null) {
@@ -111,7 +98,7 @@ public abstract class MinecraftServerMixin {
 		if (!this.cubism$newWorld) {
 			return;
 		}
-		ChunkPos spawn = ChunkPos.containing(this.selectLevelLoadFocusPos().pos());
+		ChunkPos spawn = new ChunkPos(level.getSharedSpawnPos());
 		CubePregen pregen = CubePregen.start(level, layout, CubeSettings.of(level.getChunkSource().getGenerator()), spawn);
 		if (pregen == null) {
 			return;
@@ -119,9 +106,6 @@ public abstract class MinecraftServerMixin {
 		cubism$LOGGER.info("Generating {} chunk columns of the cube before the first player joins", pregen.total());
 		long start = Util.getMillis();
 		long lastLog = start;
-		// The vanilla tracker does not count this stage. It only makes the loading screen show the progress bar, and the
-		// screen fills the bar from the counts in Progress. LOAD_INITIAL_CHUNKS here pushed the bar past its end.
-		this.levelLoadListener.start(LevelLoadListener.Stage.PREPARE_GLOBAL_SPAWN, pregen.total());
 		CubePregen.Progress progress = CubePregen.progress();
 		if (progress != null) {
 			progress.pregenTotal = pregen.total();
@@ -141,7 +125,7 @@ public abstract class MinecraftServerMixin {
 					lastLog = Util.getMillis();
 					cubism$LOGGER.info("Generated {} of {} chunk columns", pregen.done(), pregen.total());
 				}
-				this.nextTickTimeNanos = Util.getNanos() + PREPARE_LEVELS_DEFAULT_DELAY_NANOS;
+				this.nextTickTimeNanos = Util.getNanos() + 10_000_000L;
 				this.waitUntilNextTick();
 			}
 		} finally {
@@ -151,18 +135,17 @@ public abstract class MinecraftServerMixin {
 			progress.pregenDone = pregen.total();
 			progress.pregenFinished = true;
 		}
-		this.levelLoadListener.finish(LevelLoadListener.Stage.PREPARE_GLOBAL_SPAWN);
 		LoadTrace.event("server: pre-generation done in " + (Util.getMillis() - start) + " ms");
 		cubism$LOGGER.info("Generated {} chunk columns in {} s", pregen.total(), (Util.getMillis() - start) / 1000L);
 	}
 
 	@Inject(method = "prepareLevels", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/MinecraftServer;waitUntilNextTick()V"))
-	private void cubism$pollInitialChunks(CallbackInfo ci) {
+	private void cubism$pollInitialChunks(ChunkProgressListener listener, CallbackInfo ci) {
 		LoadTrace.serverSample(this.overworld(), "initial chunks", null);
 	}
 
-	@Inject(method = "prepareLevels", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/progress/LevelLoadListener;start(Lnet/minecraft/server/level/progress/LevelLoadListener$Stage;I)V"))
-	private void cubism$traceInitialChunks(CallbackInfo ci) {
+	@Inject(method = "prepareLevels", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerLevel;setDefaultSpawnPos(Lnet/minecraft/core/BlockPos;F)V"))
+	private void cubism$traceInitialChunks(ChunkProgressListener listener, CallbackInfo ci) {
 		LoadTrace.event("server: vanilla initial chunks start");
 	}
 

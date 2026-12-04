@@ -37,7 +37,7 @@ public abstract class SpaceChunksMixin {
 	) {
 		if (this.cubism$inSpace(chunk.getPos())) {
 			Holder<Biome> nothing = structureManager.registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.THE_VOID);
-			chunk.fillBiomesFromNoise((x, y, z) -> nothing);
+			chunk.fillBiomesFromNoise((x, y, z, climate) -> nothing, null);
 			cir.setReturnValue(CompletableFuture.completedFuture(chunk));
 		}
 	}
@@ -52,7 +52,7 @@ public abstract class SpaceChunksMixin {
 	@Inject(method = "createStructures", at = @At("HEAD"), cancellable = true)
 	private void cubism$noStructuresInSpace(
 		RegistryAccess registryAccess, ChunkGeneratorStructureState state, StructureManager structureManager, ChunkAccess chunk,
-		StructureTemplateManager templates, ResourceKey<Level> level, CallbackInfo ci
+		StructureTemplateManager templates, CallbackInfo ci
 	) {
 		if (this.cubism$inSpace(chunk.getPos())) {
 			ci.cancel();

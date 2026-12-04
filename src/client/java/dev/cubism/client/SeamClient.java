@@ -37,7 +37,7 @@ public final class SeamClient {
 		if (layout == null) {
 			return null;
 		}
-		Vec3 camera = Minecraft.getInstance().gameRenderer.mainCamera().position();
+		Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
 		int[] m = SeamInteraction.regionMotion(layout, x, z, camera.x, camera.z);
 		return m == null || m[4] == -1 && !seesOpposite(layout, camera, Minecraft.getInstance().options.getEffectiveRenderDistance() * 16.0) ? null : m;
 	}

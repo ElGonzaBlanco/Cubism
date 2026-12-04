@@ -1,5 +1,5 @@
 plugins {
-	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
 	id 'maven-publish'
 }
 
@@ -19,6 +19,7 @@ repositories {
 
 loom {
 	splitEnvironmentSourceSets()
+	accessWidenerPath = file("src/main/resources/cubism.accesswidener")
 
 	mods {
 		"cubism" {
@@ -28,17 +29,26 @@ loom {
 	}
 }
 
+sourceSets {
+	main {
+		java {
+			exclude '**/compat/**'
+		}
+	}
+	client {
+		java {
+			exclude '**/compat/**'
+		}
+	}
+}
+
 dependencies {
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
-	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
-	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
-	// Compiled against only. The mod works without them, and their mixins apply only when they are loaded.
-	clientCompileOnly "maven.modrinth:sodium:${project.sodium_version}"
-	clientCompileOnly "maven.modrinth:iris:${project.iris_version}"
-	clientCompileOnly "maven.modrinth:voxy:${project.voxy_version}"
-	compileOnly "maven.modrinth:voxy-worldgen:${project.voxygen_version}"
-	clientCompileOnly "maven.modrinth:entityculling:${project.entityculling_version}"
-	clientCompileOnly "maven.modrinth:xaeros-minimap:${project.xaerominimap_version}"
+	mappings loom.officialMojangMappings()
+	modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+	compileOnly "org.jspecify:jspecify:1.0.0"
+	// Compat mods disabled during initial 1.21.1 port.
 }
 
 processResources {
@@ -51,14 +61,14 @@ processResources {
 }
 
 tasks.withType(JavaCompile).configureEach {
-	it.options.release = 25
+	it.options.release = 21
 }
 
 java {
 	withSourcesJar()
 
-	sourceCompatibility = JavaVersion.VERSION_25
-	targetCompatibility = JavaVersion.VERSION_25
+	sourceCompatibility = JavaVersion.VERSION_21
+	targetCompatibility = JavaVersion.VERSION_21
 }
 
 // Set cubism.deployDir in ~/.gradle/gradle.properties to copy each build into the mods folder of a test instance.

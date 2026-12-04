@@ -1,8 +1,4 @@
-#version 330
-#extension GL_ARB_separate_shader_objects : require
-
-#include <minecraft:fog.glsl>
-#include <minecraft:dynamictransforms.glsl>
+#version 150
 
 // Inputs, packed into the transform uniforms by CubeSky:
 //   TextureMat: columns 0-2 turn the camera face frame into the cube frame. Column 3 is the camera position in the
@@ -12,10 +8,15 @@
 // Sampler0 holds the vanilla colors over one day: row 0 the sky color with the star brightness in alpha, row 1 the
 // fog color, row 2 the sunrise and sunset glow with its strength in alpha.
 uniform sampler2D Sampler0;
+uniform mat4 TextureMat;
+uniform vec4 ColorModulator;
+uniform vec3 ModelOffset;
+uniform float FogEnd;
+uniform vec4 FogColor;
 
-layout(location = 0) in vec3 faceDirection;
+in vec3 faceDirection;
 
-layout(location = 0) out vec4 fragColor;
+out vec4 fragColor;
 
 const float DAY = 24000.0;
 const float PI = 3.14159265;
@@ -31,9 +32,6 @@ const vec3 AXIS = vec3(0.57735027);
 const int STEPS = 48;
 
 void main() {
-#ifdef SPACE
-    fragColor = vec4(0.0, 0.0, 0.0, 1.0);
-#else
     vec3 view = normalize(faceDirection);
     vec3 direction = mat3(TextureMat) * view;
     vec3 camera = TextureMat[3].xyz;
@@ -42,7 +40,7 @@ void main() {
     vec3 sun = ModelOffset;
     // The fog values of vanilla belong to the camera and change with the face under it, so they turn into the same
     // value for the whole planet as the camera rises.
-    float skyEnd = mix(FogSkyEnd, ColorModulator.w, ColorModulator.z);
+    float skyEnd = mix(FogEnd, ColorModulator.w, ColorModulator.z);
     float fogAlpha = mix(FogColor.a, 1.0, ColorModulator.z);
     vec3 sunMotion = cross(AXIS, sun);
 
@@ -115,5 +113,4 @@ void main() {
     // The stars under the air were drawn at the brightest of the day. The alpha dims them to the vanilla brightness of
     // the air they shine through, and leaves them full in space.
     fragColor = vec4(color, 1.0 - transmittance - starlight);
-#endif
 }

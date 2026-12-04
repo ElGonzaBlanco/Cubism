@@ -110,8 +110,10 @@ public abstract class StructureStartMixin implements StartClip {
 		@Nullable StructureStart start, StructurePieceSerializationContext context, CompoundTag tag, long seed
 	) {
 		if (start != null) {
-			tag.getIntArray(CLIP_TAG).filter(box -> box.length == 6).ifPresent(box ->
-				((StartClip) (Object) start).cubism$setClip(new BoundingBox(box[0], box[1], box[2], box[3], box[4], box[5])));
+			int[] box = tag.getIntArray(CLIP_TAG);
+			if (box.length == 6) {
+				((StartClip) (Object) start).cubism$setClip(new BoundingBox(box[0], box[1], box[2], box[3], box[4], box[5]));
+			}
 		}
 		return start;
 	}

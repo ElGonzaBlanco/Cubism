@@ -46,8 +46,9 @@ final class CubeSettingsScreen extends Screen {
 		LinearLayout content = this.layout.addToContents(LinearLayout.vertical().spacing(8));
 		content.defaultCellSetting().alignHorizontallyCenter();
 
-		content.addChild(CycleButton.builder(CubeSettingsScreen::sizeName, this.settings.diameterChunks())
+		content.addChild(CycleButton.<Integer>builder(CubeSettingsScreen::sizeName)
 			.withValues(sizes(this.settings.diameterChunks()))
+			.withInitialValue(this.settings.diameterChunks())
 			.withTooltip(diameter -> Tooltip.create(Component.translatable(
 				"cubism.customize.size.tooltip", diameter, diameter * 16, StrongholdPositions.count(diameter)
 			)))
@@ -63,10 +64,11 @@ final class CubeSettingsScreen extends Screen {
 			CubeSettings.MIN_CLIMATE_SHIFT, CubeSettings.MAX_CLIMATE_SHIFT, this.settings.humidity(),
 			shift -> climateText("cubism.customize.humidity", shift), shift -> this.update(this.settings.withHumidity(shift))
 		));
-		this.pregenButton = content.addChild(CycleButton.builder(
-				(CubeSettings.Pregen pregen) -> Component.translatable("cubism.customize.pregen." + pregen.getSerializedName()), this.settings.pregen()
+		this.pregenButton = content.addChild(CycleButton.<CubeSettings.Pregen>builder(
+				pregen -> Component.translatable("cubism.customize.pregen." + pregen.getSerializedName())
 			)
 			.withValues(CubeSettings.Pregen.values())
+			.withInitialValue(this.settings.pregen())
 			.create(0, 0, WIDTH, 20, Component.translatable("cubism.customize.pregen"), (button, pregen) -> this.update(this.settings.withPregen(pregen))));
 		this.pregenLabel = content.addChild(new StringWidget(WIDTH, 12, Component.empty(), this.font));
 		content.addChild(CycleButton.onOffBuilder(this.settings.extraItemSources())
@@ -157,6 +159,6 @@ final class CubeSettingsScreen extends Screen {
 
 	@Override
 	public void onClose() {
-		this.minecraft.gui.setScreen(this.parent);
+		this.minecraft.setScreen(this.parent);
 	}
 }

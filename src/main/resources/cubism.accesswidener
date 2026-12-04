@@ -1,0 +1,32 @@
+accessWidener v2 named
+accessible class net/minecraft/world/level/levelgen/DensityFunctions$ShiftedNoise
+accessible class net/minecraft/world/level/levelgen/DensityFunctions$ShiftA
+accessible class net/minecraft/world/level/levelgen/DensityFunctions$ShiftB
+accessible class net/minecraft/world/level/levelgen/DensityFunctions$Shift
+accessible class net/minecraft/world/level/levelgen/DensityFunctions$YClampedGradient
+accessible class net/minecraft/world/level/levelgen/DensityFunctions$HolderHolder
+accessible class net/minecraft/world/level/levelgen/DensityFunctions$MarkerOrMarked
+accessible class net/minecraft/world/level/levelgen/DensityFunctions$Marker
+accessible class net/minecraft/world/level/levelgen/DensityFunctions$Marker$Type
+accessible class net/minecraft/world/level/levelgen/DensityFunctions$Noise
+accessible class net/minecraft/world/level/levelgen/DensityFunctions$EndIslandDensityFunction
+accessible class net/minecraft/world/level/levelgen/DensityFunctions$WeirdScaledSampler
+accessible class net/minecraft/world/level/levelgen/DensityFunctions$ShiftNoise
+accessible class net/minecraft/world/level/levelgen/DensityFunctions$Constant
+accessible field net/minecraft/world/level/levelgen/DensityFunctions$ShiftA CODEC Lnet/minecraft/util/KeyDispatchDataCodec;
+accessible field net/minecraft/world/level/levelgen/DensityFunctions$Constant CODEC Lnet/minecraft/util/KeyDispatchDataCodec;
+accessible method net/minecraft/world/entity/vehicle/AbstractMinecart exits (Lnet/minecraft/world/level/block/state/properties/RailShape;)Lcom/mojang/datafixers/util/Pair;
+accessible method net/minecraft/server/level/ChunkMap getUpdatingChunkIfPresent (J)Lnet/minecraft/server/level/ChunkHolder;
+accessible method net/minecraft/server/level/ChunkMap getVisibleChunkIfPresent (J)Lnet/minecraft/server/level/ChunkHolder;
+accessible field net/minecraft/world/level/levelgen/Aquifer$FluidStatus fluidType Lnet/minecraft/world/level/block/state/BlockState;
+accessible field net/minecraft/world/level/levelgen/Aquifer$FluidStatus fluidLevel I
+accessible field net/minecraft/world/level/levelgen/structure/pools/SinglePoolElement template Lcom/mojang/datafixers/util/Either;
+accessible field net/minecraft/client/renderer/LevelRenderer sectionRenderDispatcher Lnet/minecraft/client/renderer/chunk/SectionRenderDispatcher;
+accessible field net/minecraft/client/renderer/LevelRenderer viewArea Lnet/minecraft/client/renderer/ViewArea;
+accessible field net/minecraft/client/renderer/LevelRenderer visibleSections Lit/unimi/dsi/fastutil/objects/ObjectArrayList;
+accessible method net/minecraft/client/renderer/LevelRenderer setSectionDirty (IIIZ)V
+accessible method net/minecraft/client/renderer/ViewArea getRenderSectionAt (Lnet/minecraft/core/BlockPos;)Lnet/minecraft/client/renderer/chunk/SectionRenderDispatcher$RenderSection;
+accessible field net/minecraft/client/renderer/chunk/SectionRenderDispatcher$RenderSection buffers Ljava/util/Map;
+accessible method net/minecraft/client/renderer/chunk/SectionRenderDispatcher$RenderSection reset ()V
+accessible field net/minecraft/client/Camera position Lnet/minecraft/world/phys/Vec3;
+accessible method net/minecraft/world/entity/Entity getInputVector (Lnet/minecraft/world/phys/Vec3;FF)Lnet/minecraft/world/phys/Vec3;

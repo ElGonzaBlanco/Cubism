@@ -1,29 +1,15 @@
 package dev.cubism.worldgen;
 
-import com.mojang.serialization.MapCodec;
 import dev.cubism.core.CoreCavern;
 import dev.cubism.cube.CubePlanetMath;
-import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
-import net.minecraft.resources.Identifier;
-import net.minecraft.util.Interval;
+import net.minecraft.util.KeyDispatchDataCodec;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.levelgen.DensityFunction;
+import net.minecraft.world.level.levelgen.DensityFunctions;
 import net.minecraft.world.level.levelgen.NoiseRouter;
 import net.minecraft.world.level.levelgen.Noises;
-import net.minecraft.world.level.levelgen.densityfunction.DensityBuffer;
-import net.minecraft.world.level.levelgen.densityfunction.DensityFunction;
-import net.minecraft.world.level.levelgen.densityfunction.DensityFunctions;
-import net.minecraft.world.level.levelgen.densityfunction.DensitySampler;
-import net.minecraft.world.level.levelgen.densityfunction.DensityVolume;
-import net.minecraft.world.level.levelgen.densityfunction.DfRewriteRule;
-import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
-import net.minecraft.world.level.levelgen.densityfunction.generator.ConstantFunction;
-import net.minecraft.world.level.levelgen.densityfunction.generator.GradientFunction;
-import net.minecraft.world.level.levelgen.densityfunction.generator.NoiseFunction;
-import net.minecraft.world.level.levelgen.densityfunction.generator.ShiftNoiseFunction;
-import net.minecraft.world.level.levelgen.densityfunction.op.LerpFunction;
-import net.minecraft.world.level.levelgen.densityfunction.op.SliceFunction;
-import net.minecraft.world.level.levelgen.synth.Noise;
+import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
 import net.minecraft.world.level.levelgen.synth.NormalNoise;
 
 import java.util.IdentityHashMap;
@@ -42,85 +28,77 @@ public final class CubeDensityFunctions {
 			return router;
 		}
 		return new NoiseRouter(
+			router.barrierNoise(),
+			router.fluidLevelFloodednessNoise(),
+			router.fluidLevelSpreadNoise(),
+			router.lavaNoise(),
 			shifted(router.temperature(), temperature),
 			shifted(router.vegetation(), humidity),
 			router.continents(),
 			router.erosion(),
 			router.depth(),
 			router.ridges(),
-			router.chunkSurfaceLevel(),
-			router.finalDensity()
+			router.initialDensityWithoutJaggedness(),
+			router.finalDensity(),
+			router.veinToggle(),
+			router.veinRidged(),
+			router.veinGap()
 		);
 	}
 
 	private static DensityFunction shifted(DensityFunction function, int hundredths) {
-		return hundredths == 0 ? function : DensityFunctions.add(function, DensityFunctions.constant(hundredths / 100.0F));
+		return hundredths == 0 ? function : DensityFunctions.add(function, DensityFunctions.constant(hundredths / 100.0));
 	}
 
 	public static NoiseRouter rewriteRouter(NoiseRouter router, int centerY, int radiusBlocks, int surfaceY, int innerBedrockRadius, int rounding) {
-		DfRewriteRule rule = cubeRule(centerY, radiusBlocks, radiusBlocks, surfaceY, innerBedrockRadius, rounding, false);
-		return new NoiseRouter(
-			rule.rewrite(router.temperature()),
-			rule.rewrite(router.vegetation()),
-			rule.rewrite(router.continents()),
-			rule.rewrite(router.erosion()),
-			rule.rewrite(router.depth()),
-			rule.rewrite(router.ridges()),
-			rule.rewrite(router.chunkSurfaceLevel()),
-			rule.rewrite(router.finalDensity())
-		);
+		DensityFunction.Visitor rule = cubeVisitor(centerY, radiusBlocks, radiusBlocks, surfaceY, innerBedrockRadius, rounding, false);
+		return router.mapAll(rule);
 	}
 
 	/**
-	 * Rewrites a density function to work on the cube in world coordinates. The rule memoizes and is not thread-safe.
-	 * 2D noise, such as the climate, is read on the surface of the cube at {@code surfaceNoiseRadius}. With
-	 * {@code squareFloor}, gradients that end below {@link #SQUARE_FLOOR_TOP} measure height from the unrounded cube.
+	 * Rewrites a density function to work on the cube in world coordinates. The visitor memoizes and is not thread-safe.
 	 */
-	public static DfRewriteRule cubeRule(
+	public static DensityFunction.Visitor cubeVisitor(
 		int centerY, int radiusBlocks, int surfaceNoiseRadius, int surfaceY, int innerBedrockRadius, int rounding, boolean squareFloor
 	) {
 		Map<DensityFunction, DensityFunction> memo = new IdentityHashMap<>();
-		return new DfRewriteRule() {
+		return new DensityFunction.Visitor() {
 			@Override
-			public DensityFunction rewrite(DensityFunction fn) {
+			public DensityFunction apply(DensityFunction fn) {
 				DensityFunction cached = memo.get(fn);
 				if (cached != null) {
 					return cached;
 				}
 
-				DensityFunction unwrapped = fn;
-				DensityFunction next = DfRewriteRule.INLINE_REFERENCE.rewrite(unwrapped);
-				while (next != unwrapped) {
-					unwrapped = next;
-					next = DfRewriteRule.INLINE_REFERENCE.rewrite(unwrapped);
+				if (fn instanceof DensityFunctions.HolderHolder) {
+					DensityFunction unwrapped = unwrapReferences(fn);
+					DensityFunction res = memo.get(unwrapped);
+					if (res == null) {
+						res = unwrapped.mapAll(this);
+					}
+					memo.put(fn, res);
+					return res;
 				}
 
-				// Strip 2D/1D SliceFunction wrappers so Y is never zeroed before reaching 3D cube samplers
-				if (unwrapped instanceof SliceFunction) {
-					DensityFunction[] childRef = new DensityFunction[1];
-					unwrapped.rewriteChildren(child -> {
-						childRef[0] = child;
-						return child;
-					});
-					if (childRef[0] != null) {
-						DensityFunction res = this.rewrite(childRef[0]);
-						memo.put(fn, res);
-						return res;
+				// Strip 2D/1D FlatCache and Cache2D wrappers (children were already mapped by mapAll) so Y is never ignored.
+				if (fn instanceof DensityFunctions.MarkerOrMarked marker
+					&& (marker.type() == DensityFunctions.Marker.Type.FlatCache || marker.type() == DensityFunctions.Marker.Type.Cache2D)) {
+					DensityFunction res = marker.wrapped();
+					memo.put(fn, res);
+					return res;
+				}
+
+				DensityFunction.NoiseHolder autoShiftYNoise = null;
+				if (fn instanceof DensityFunctions.ShiftedNoise sn && sn.yScale() == 0.0) {
+					DensityFunction rawShiftX = unwrapReferences(sn.shiftX());
+					DensityFunction rawShiftY = unwrapReferences(sn.shiftY());
+					if (rawShiftX instanceof DensityFunctions.ShiftA sa && rawShiftY.minValue() == rawShiftY.maxValue()) {
+						autoShiftYNoise = sa.offsetNoise();
 					}
 				}
 
-				Holder<NormalNoise> autoShiftYNoise = null;
-				if (unwrapped instanceof NoiseFunction nf && nf.yScale() == 0.0) {
-					DensityFunction rawShiftX = unwrapReferences(nf.shiftX());
-					DensityFunction rawShiftY = unwrapReferences(nf.shiftY());
-					if (rawShiftX instanceof ShiftNoiseFunction snf && rawShiftY.domainAxes() == DensityFunction.NO_AXES) {
-						autoShiftYNoise = snf.offsetNoise();
-					}
-				}
-
-				DensityFunction rewrittenChildren = unwrapped.rewriteChildren(this);
 				DensityFunction transformed = transformNode(
-					rewrittenChildren, autoShiftYNoise, centerY, radiusBlocks, surfaceNoiseRadius, surfaceY, innerBedrockRadius, rounding, squareFloor
+					fn, autoShiftYNoise, centerY, radiusBlocks, surfaceNoiseRadius, surfaceY, innerBedrockRadius, rounding, squareFloor
 				);
 				memo.put(fn, transformed);
 				return transformed;
@@ -130,17 +108,15 @@ public final class CubeDensityFunctions {
 
 	private static DensityFunction unwrapReferences(DensityFunction fn) {
 		DensityFunction cur = fn;
-		DensityFunction next = DfRewriteRule.INLINE_REFERENCE.rewrite(cur);
-		while (next != cur) {
-			cur = next;
-			next = DfRewriteRule.INLINE_REFERENCE.rewrite(cur);
+		while (cur instanceof DensityFunctions.HolderHolder hh) {
+			cur = hh.function().value();
 		}
 		return cur;
 	}
 
 	private static DensityFunction transformNode(
 		DensityFunction fn,
-		Holder<NormalNoise> autoShiftYNoise,
+		DensityFunction.NoiseHolder autoShiftYNoise,
 		int centerY,
 		int radiusBlocks,
 		int surfaceNoiseRadius,
@@ -149,39 +125,55 @@ public final class CubeDensityFunctions {
 		int rounding,
 		boolean squareFloor
 	) {
-		if (fn instanceof NoiseFunction nf && nf.yScale() == 0.0) {
+		if (fn instanceof DensityFunctions.ShiftedNoise sn && sn.yScale() == 0.0) {
 			DensityFunction shiftY = autoShiftYNoise != null
-				? new CubeShiftNoiseFunction(autoShiftYNoise, ShiftAxis.Y, centerY, surfaceNoiseRadius, rounding, nf.shiftX().range())
-				: nf.shiftY();
+				? new CubeShiftNoiseFunction(autoShiftYNoise, ShiftAxis.Y, centerY, surfaceNoiseRadius, rounding)
+				: sn.shiftY();
 
 			return new CubeSurfaceNoiseFunction(
-				nf.noise(),
-				nf.xzScale(),
-				nf.shiftX(),
+				sn.noise(),
+				sn.xzScale(),
+				sn.shiftX(),
 				shiftY,
-				nf.shiftZ(),
+				sn.shiftZ(),
 				centerY,
 				surfaceNoiseRadius,
 				rounding,
-				nf.range()
+				sn.minValue(),
+				sn.maxValue()
 			);
 		}
 
-		if (fn instanceof ShiftNoiseFunction snf) {
-			ShiftAxis axis = (snf instanceof ShiftNoiseFunction.ShiftB) ? ShiftAxis.Z : ShiftAxis.X;
-			return new CubeShiftNoiseFunction(snf.offsetNoise(), axis, centerY, surfaceNoiseRadius, rounding, snf.range());
+		if (fn instanceof DensityFunctions.Noise nf && nf.yScale() == 0.0) {
+			DensityFunction zero = DensityFunctions.constant(0.0);
+			return new CubeSurfaceNoiseFunction(
+				nf.noise(),
+				nf.xzScale(),
+				zero,
+				zero,
+				zero,
+				centerY,
+				surfaceNoiseRadius,
+				rounding,
+				nf.minValue(),
+				nf.maxValue()
+			);
 		}
 
-		// The slide over the world bottom fades the density to a solid constant. Over a patch it fades to air instead.
-		if (fn instanceof LerpFunction lerp && lerp.alpha() instanceof CubeRadialGradientFunction slide && slide.fromCoordinate() == -64 && slide.toCoordinate() == -40
-			&& lerp.first() instanceof ConstantFunction solid) {
-			return new LerpFunction(lerp.alpha(), new CubeCoreFloorFunction(solid.value(), centerY, innerBedrockRadius + CoreCavern.BEDROCK_TOP), lerp.second());
+		if (fn instanceof DensityFunctions.ShiftA sa) {
+			return new CubeShiftNoiseFunction(sa.offsetNoise(), ShiftAxis.X, centerY, surfaceNoiseRadius, rounding);
+		}
+		if (fn instanceof DensityFunctions.ShiftB sb) {
+			return new CubeShiftNoiseFunction(sb.offsetNoise(), ShiftAxis.Z, centerY, surfaceNoiseRadius, rounding);
+		}
+		if (fn instanceof DensityFunctions.Shift s) {
+			return new CubeShiftNoiseFunction(s.offsetNoise(), ShiftAxis.X, centerY, surfaceNoiseRadius, rounding);
 		}
 
-		if (fn instanceof GradientFunction gf && gf.axis() == Direction.Axis.Y) {
+		if (fn instanceof DensityFunctions.YClampedGradient gf) {
 			return new CubeRadialGradientFunction(
-				gf.fromCoordinate(),
-				gf.toCoordinate(),
+				gf.fromY(),
+				gf.toY(),
 				gf.fromValue(),
 				gf.toValue(),
 				centerY,
@@ -189,8 +181,9 @@ public final class CubeDensityFunctions {
 				surfaceY,
 				innerBedrockRadius,
 				rounding,
-				squareFloor && Math.max(gf.fromCoordinate(), gf.toCoordinate()) <= SQUARE_FLOOR_TOP,
-				gf.range()
+				squareFloor && Math.max(gf.fromY(), gf.toY()) <= SQUARE_FLOOR_TOP,
+				gf.minValue(),
+				gf.maxValue()
 			);
 		}
 
@@ -202,11 +195,6 @@ public final class CubeDensityFunctions {
 		return Math.max(Math.abs(x), Math.max(Math.abs(y), Math.abs(z))) - r;
 	}
 
-	/**
-	 * The highest vanilla Y of the floor gradient of the Nether. The rounded cube lies outside the square one, so on a
-	 * rounded floor the ground near an edge sinks under storage Y 0, and lava floods the bedrock there. A square floor
-	 * keeps the ground at the bedrock, and the roof still bends over each edge.
-	 */
 	private static final int SQUARE_FLOOR_TOP = 64;
 
 	public enum ShiftAxis {
@@ -214,7 +202,7 @@ public final class CubeDensityFunctions {
 	}
 
 	public record CubeSurfaceNoiseFunction(
-		Holder<NormalNoise> noise,
+		DensityFunction.NoiseHolder noise,
 		double scale,
 		DensityFunction shiftX,
 		DensityFunction shiftY,
@@ -222,79 +210,59 @@ public final class CubeDensityFunctions {
 		int centerY,
 		int radiusBlocks,
 		int rounding,
-		Interval range
+		double minVal,
+		double maxVal
 	) implements DensityFunction {
 		@Override
-		public DensitySampler compileSampler(CompileContext context) {
-			Noise compiledNoise = context.createNoiseSampler(this.noise);
-			DensitySampler sxSampler = this.shiftX.compileSampler(context);
-			DensitySampler sySampler = this.shiftY.compileSampler(context);
-			DensitySampler szSampler = this.shiftZ.compileSampler(context);
-			double s = this.scale;
-			int cy = this.centerY;
-			double r = this.radiusBlocks;
-			int rounding = this.rounding;
-			boolean continentalness = this.noise.is(Noises.CONTINENTALNESS) || this.noise.is(Noises.CONTINENTALNESS_LARGE);
-
-			return new DensitySampler() {
-				@Override
-				public void sampleVolume(SamplerContext ctx, DensityBuffer buffer, DensityVolume volume) {
-					DensitySampler.sampleVolumeNaive(ctx, buffer, volume, this);
-				}
-
-				@Override
-				public float sampleValue(SamplerContext ctx, int x, int y, int z) {
-					double[] surface = new double[3];
-					CubePlanetMath.roundedCubeSurfacePoint(x, y - cy, z, r, rounding, surface);
-					double nx = surface[0] * s + sxSampler.sampleValue(ctx, x, y, z);
-					double ny = surface[1] * s + sySampler.sampleValue(ctx, x, y, z);
-					double nz = surface[2] * s + szSampler.sampleValue(ctx, x, y, z);
-					float value = (float) compiledNoise.get(nx, ny, nz);
-					return continentalness ? value + edgeLandBias(surface, r, rounding) : value;
-				}
-			};
+		public double compute(FunctionContext ctx) {
+			double[] surface = new double[3];
+			CubePlanetMath.roundedCubeSurfacePoint(ctx.blockX(), ctx.blockY() - this.centerY, ctx.blockZ(), this.radiusBlocks, this.rounding, surface);
+			double nx = surface[0] * this.scale + this.shiftX.compute(ctx);
+			double ny = surface[1] * this.scale + this.shiftY.compute(ctx);
+			double nz = surface[2] * this.scale + this.shiftZ.compute(ctx);
+			double value = this.noise.getValue(nx, ny, nz);
+			boolean continentalness = this.noise.noiseData().is(Noises.CONTINENTALNESS) || this.noise.noiseData().is(Noises.CONTINENTALNESS_LARGE);
+			return continentalness ? value + edgeLandBias(surface, this.radiusBlocks, this.rounding) : value;
 		}
 
 		@Override
-		public DensityFunction rewriteChildren(DfRewriteRule rule) {
-			DensityFunction nx = rule.rewrite(this.shiftX);
-			DensityFunction ny = rule.rewrite(this.shiftY);
-			DensityFunction nz = rule.rewrite(this.shiftZ);
-			if (nx == this.shiftX && ny == this.shiftY && nz == this.shiftZ) {
-				return this;
-			}
-			return new CubeSurfaceNoiseFunction(this.noise, this.scale, nx, ny, nz, this.centerY, this.radiusBlocks, this.rounding, this.range);
+		public void fillArray(double[] array, ContextProvider provider) {
+			provider.fillAllDirectly(array, this);
 		}
 
 		@Override
-		public int domainAxes() {
-			return DensityFunction.ALL_AXES;
+		public DensityFunction mapAll(Visitor visitor) {
+			DensityFunction nx = this.shiftX.mapAll(visitor);
+			DensityFunction ny = this.shiftY.mapAll(visitor);
+			DensityFunction nz = this.shiftZ.mapAll(visitor);
+			return visitor.apply(new CubeSurfaceNoiseFunction(
+				visitor.visitNoise(this.noise), this.scale, nx, ny, nz, this.centerY, this.radiusBlocks, this.rounding, this.minVal, this.maxVal
+			));
 		}
 
 		@Override
-		public MapCodec<? extends DensityFunction> codec() {
-			return NoiseFunction.CODEC;
+		public double minValue() {
+			return this.minVal;
+		}
+
+		@Override
+		public double maxValue() {
+			return this.maxVal;
+		}
+
+		@Override
+		public KeyDispatchDataCodec<? extends DensityFunction> codec() {
+			return DensityFunctions.ShiftedNoise.CODEC;
 		}
 	}
 
-	/**
-	 * How far continentalness rises at an edge. Inland starts near 0.03 and oceans are under -0.19. Off for now, so
-	 * that the seed alone decides the terrain. A setting for edge gravity can bring it back.
-	 */
 	private static final float EDGE_LAND_BIAS = 0.0f;
-	/** How far the edge bias reaches into a face beyond the rounded shoulder, in blocks. */
 	private static final int EDGE_LAND_WIDTH = 48;
 
-	/**
-	 * Raises continentalness near the cube edges. The ground of the rounded shoulder sinks below the face plane, and
-	 * a sea there coats the slope as a thin sheet that bends over the edge. With the bias, shoulders are land, and
-	 * the sea gathers toward the face centers, a mild version of the bowl that real cube gravity would make.
-	 */
 	private static float edgeLandBias(double[] surface, double r, int rounding) {
 		double ax = Math.abs(surface[0]);
 		double ay = Math.abs(surface[1]);
 		double az = Math.abs(surface[2]);
-		// The distance to the nearest edge, along the face: the largest coordinate is the face axis, the next is the edge.
 		double second = Math.max(Math.min(ax, ay), Math.min(Math.max(ax, ay), az));
 		double width = rounding + EDGE_LAND_WIDTH;
 		double t = Mth.clamp(1.0 - (r - second) / width, 0.0, 1.0);
@@ -302,186 +270,153 @@ public final class CubeDensityFunctions {
 	}
 
 	public record CubeShiftNoiseFunction(
-		Holder<NormalNoise> offsetNoise,
+		DensityFunction.NoiseHolder offsetNoise,
 		ShiftAxis axis,
 		int centerY,
 		int radiusBlocks,
-		int rounding,
-		Interval range
+		int rounding
 	) implements DensityFunction {
 		@Override
-		public DensitySampler compileSampler(CompileContext context) {
-			Noise compiledNoise = context.createNoiseSampler(this.offsetNoise);
-			ShiftAxis ax = this.axis;
-			int cy = this.centerY;
-			double r = this.radiusBlocks;
-			int rounding = this.rounding;
-
-			return new DensitySampler() {
-				@Override
-				public void sampleVolume(SamplerContext ctx, DensityBuffer buffer, DensityVolume volume) {
-					DensitySampler.sampleVolumeNaive(ctx, buffer, volume, this);
-				}
-
-				@Override
-				public float sampleValue(SamplerContext ctx, int x, int y, int z) {
-					double[] surface = new double[3];
-					CubePlanetMath.roundedCubeSurfacePoint(x, y - cy, z, r, rounding, surface);
-					double sx = surface[0] * 0.25;
-					double sy = surface[1] * 0.25;
-					double sz = surface[2] * 0.25;
-
-					float raw = switch (ax) {
-						case X -> compiledNoise.get(sx, sy, sz);
-						case Y -> compiledNoise.get(sy, sz, sx);
-						case Z -> compiledNoise.get(sz, sx, sy);
-					};
-					return raw * 4.0f;
-				}
+		public double compute(FunctionContext ctx) {
+			double[] surface = new double[3];
+			CubePlanetMath.roundedCubeSurfacePoint(ctx.blockX(), ctx.blockY() - this.centerY, ctx.blockZ(), this.radiusBlocks, this.rounding, surface);
+			double sx = surface[0] * 0.25;
+			double sy = surface[1] * 0.25;
+			double sz = surface[2] * 0.25;
+			double raw = switch (this.axis) {
+				case X -> this.offsetNoise.getValue(sx, sy, sz);
+				case Y -> this.offsetNoise.getValue(sy, sz, sx);
+				case Z -> this.offsetNoise.getValue(sz, sx, sy);
 			};
+			return raw * 4.0;
 		}
 
 		@Override
-		public DensityFunction rewriteChildren(DfRewriteRule rule) {
-			return this;
+		public void fillArray(double[] array, ContextProvider provider) {
+			provider.fillAllDirectly(array, this);
 		}
 
 		@Override
-		public int domainAxes() {
-			return DensityFunction.ALL_AXES;
+		public DensityFunction mapAll(Visitor visitor) {
+			return visitor.apply(new CubeShiftNoiseFunction(visitor.visitNoise(this.offsetNoise), this.axis, this.centerY, this.radiusBlocks, this.rounding));
 		}
 
 		@Override
-		public MapCodec<? extends DensityFunction> codec() {
-			return ShiftNoiseFunction.ShiftA.CODEC;
+		public double minValue() {
+			return -this.offsetNoise.maxValue() * 4.0;
+		}
+
+		@Override
+		public double maxValue() {
+			return this.offsetNoise.maxValue() * 4.0;
+		}
+
+		@Override
+		public KeyDispatchDataCodec<? extends DensityFunction> codec() {
+			return DensityFunctions.ShiftA.CODEC;
 		}
 	}
 
-	/** Where this noise is above {@link #PATCH_THRESHOLD}, the bottom slide fades to air, and the bedrock cube is open to the caves. */
 	private static final double PATCH_THRESHOLD = 0.22;
 	private static final double PATCH_FADE = 0.1;
 	private static final int PATCH_OCTAVE = -7;
-	/** A bedrock face narrower than this gets finer patches, so that a small cube has some of each. */
 	private static final double PATCH_MIN_FACE_WIDTH = 256.0;
-	/** The density that the slide fades to in a patch. Positive is solid. */
-	private static final float PATCH_DENSITY = -0.4f;
+	private static final double PATCH_DENSITY = -0.4;
+	private static final NormalNoise PATCH_NOISE = NormalNoise.create(new XoroshiroRandomSource(0x63756269736D4C31L), PATCH_OCTAVE, 1.0, 1.0, 1.0);
 
-	/**
-	 * The density that the bottom slide fades to. It is the solid constant of vanilla, and in the patches of a noise it
-	 * is {@link #PATCH_DENSITY}. The noise is read at the point of the bedrock cube under the position, in cube coordinates,
-	 * so it is the same on every face, whole across a diagonal, and does not change with the height.
-	 */
-	public record CubeCoreFloorFunction(float solid, int centerY, int bedrockHalf) implements DensityFunction {
+	public record CubeCoreFloorFunction(double solid, int centerY, int bedrockHalf) implements DensityFunction {
 		@Override
-		public DensitySampler compileSampler(CompileContext context) {
-			Noise noise = NormalNoise.builder().setBaseOctave(PATCH_OCTAVE).setOctaveCount(3).build()
-				.create(context.createRandom(Identifier.fromNamespaceAndPath("cubism", "core_patches")));
-			float solid = this.solid;
-			int cy = this.centerY;
-			double half = this.bedrockHalf;
-			double scale = Math.max(1.0, PATCH_MIN_FACE_WIDTH / (2.0 * half));
-			return new DensitySampler() {
-				@Override
-				public void sampleVolume(SamplerContext ctx, DensityBuffer buffer, DensityVolume volume) {
-					DensitySampler.sampleVolumeNaive(ctx, buffer, volume, this);
-				}
-
-				@Override
-				public float sampleValue(SamplerContext ctx, int x, int y, int z) {
-					int dy = y - cy;
-					double k = scale * half / Math.max(1, Math.max(Math.abs(x), Math.max(Math.abs(dy), Math.abs(z))));
-					float patch = Mth.clamp((float) ((noise.get(x * k, dy * k, z * k) - PATCH_THRESHOLD) / PATCH_FADE), 0.0f, 1.0f);
-					return solid + patch * (PATCH_DENSITY - solid);
-				}
-			};
+		public double compute(FunctionContext ctx) {
+			int x = ctx.blockX();
+			int dy = ctx.blockY() - this.centerY;
+			int z = ctx.blockZ();
+			double scale = Math.max(1.0, PATCH_MIN_FACE_WIDTH / (2.0 * this.bedrockHalf));
+			double k = scale * this.bedrockHalf / Math.max(1, Math.max(Math.abs(x), Math.max(Math.abs(dy), Math.abs(z))));
+			double patch = Mth.clamp((PATCH_NOISE.getValue(x * k, dy * k, z * k) - PATCH_THRESHOLD) / PATCH_FADE, 0.0, 1.0);
+			return this.solid + patch * (PATCH_DENSITY - this.solid);
 		}
 
 		@Override
-		public DensityFunction rewriteChildren(DfRewriteRule rule) {
-			return this;
+		public void fillArray(double[] array, ContextProvider provider) {
+			provider.fillAllDirectly(array, this);
 		}
 
 		@Override
-		public Interval range() {
-			return Interval.of(Math.min(PATCH_DENSITY, this.solid), Math.max(PATCH_DENSITY, this.solid));
+		public DensityFunction mapAll(Visitor visitor) {
+			return visitor.apply(this);
 		}
 
 		@Override
-		public int domainAxes() {
-			return DensityFunction.ALL_AXES;
+		public double minValue() {
+			return Math.min(PATCH_DENSITY, this.solid);
 		}
 
 		@Override
-		public MapCodec<ConstantFunction> codec() {
-			return ConstantFunction.CODEC;
+		public double maxValue() {
+			return Math.max(PATCH_DENSITY, this.solid);
+		}
+
+		@Override
+		public KeyDispatchDataCodec<? extends DensityFunction> codec() {
+			return DensityFunctions.Constant.CODEC;
 		}
 	}
 
 	public record CubeRadialGradientFunction(
 		int fromCoordinate,
 		int toCoordinate,
-		float fromValue,
-		float toValue,
+		double fromValue,
+		double toValue,
 		int centerY,
 		int radiusBlocks,
 		int surfaceY,
 		int innerBedrockRadius,
 		int rounding,
 		boolean squareFloor,
-		Interval range
+		double minVal,
+		double maxVal
 	) implements DensityFunction {
 		@Override
-		public DensitySampler compileSampler(CompileContext context) {
-			int fromC = this.fromCoordinate;
-			float invSpan = 1.0f / (float) (this.toCoordinate - this.fromCoordinate);
-			float fromV = this.fromValue;
-			float deltaV = this.toValue - this.fromValue;
-			int cy = this.centerY;
-			int r = this.radiusBlocks;
-			int innerR = this.innerBedrockRadius;
-			int rounding = this.rounding;
-			boolean squareFloor = this.squareFloor;
-			float surface = this.surfaceY;
-			float invCrust = 128.0f / (float) Math.max(1, r - innerR);
-
-			return new DensitySampler() {
-				@Override
-				public void sampleVolume(SamplerContext ctx, DensityBuffer buffer, DensityVolume volume) {
-					DensitySampler.sampleVolumeNaive(ctx, buffer, volume, this);
-				}
-
-				@Override
-				public float sampleValue(SamplerContext ctx, int x, int y, int z) {
-					float height = (float) (squareFloor ? squareCubeDistance(x, y - cy, z, r) : CubePlanetMath.roundedCubeDistance(x, y - cy, z, r, rounding));
-					float vanillaY;
-					// The crust down to the inner bedrock takes the 128 vanilla heights below the surface.
-					if (height >= 0.0f) {
-						vanillaY = surface + height;
-					} else if (height <= innerR - r) {
-						vanillaY = surface - 128.0f;
-					} else {
-						vanillaY = surface + height * invCrust;
-					}
-
-					float t = Mth.clamp((vanillaY - fromC) * invSpan, 0.0f, 1.0f);
-					return fromV + t * deltaV;
-				}
-			};
+		public double compute(FunctionContext ctx) {
+			double height = this.squareFloor
+				? squareCubeDistance(ctx.blockX(), ctx.blockY() - this.centerY, ctx.blockZ(), this.radiusBlocks)
+				: CubePlanetMath.roundedCubeDistance(ctx.blockX(), ctx.blockY() - this.centerY, ctx.blockZ(), this.radiusBlocks, this.rounding);
+			double vanillaY;
+			double invCrust = 128.0 / Math.max(1, this.radiusBlocks - this.innerBedrockRadius);
+			if (height >= 0.0) {
+				vanillaY = this.surfaceY + height;
+			} else if (height <= this.innerBedrockRadius - this.radiusBlocks) {
+				vanillaY = this.surfaceY - 128.0;
+			} else {
+				vanillaY = this.surfaceY + height * invCrust;
+			}
+			double t = Mth.clamp((vanillaY - this.fromCoordinate) / (double) (this.toCoordinate - this.fromCoordinate), 0.0, 1.0);
+			return this.fromValue + t * (this.toValue - this.fromValue);
 		}
 
 		@Override
-		public DensityFunction rewriteChildren(DfRewriteRule rule) {
-			return this;
+		public void fillArray(double[] array, ContextProvider provider) {
+			provider.fillAllDirectly(array, this);
 		}
 
 		@Override
-		public int domainAxes() {
-			return DensityFunction.ALL_AXES;
+		public DensityFunction mapAll(Visitor visitor) {
+			return visitor.apply(this);
 		}
 
 		@Override
-		public MapCodec<? extends DensityFunction> codec() {
-			return GradientFunction.CODEC;
+		public double minValue() {
+			return this.minVal;
+		}
+
+		@Override
+		public double maxValue() {
+			return this.maxVal;
+		}
+
+		@Override
+		public KeyDispatchDataCodec<? extends DensityFunction> codec() {
+			return DensityFunctions.YClampedGradient.CODEC;
 		}
 	}
 }

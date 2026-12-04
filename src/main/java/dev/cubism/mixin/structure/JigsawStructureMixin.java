@@ -38,13 +38,13 @@ public abstract class JigsawStructureMixin {
 	) {
 		int height = original.call(provider, random, heights);
 		if (SeamLayout.of(context.chunkGenerator()) == null
-			|| !context.registryAccess().lookupOrThrow(Registries.STRUCTURE).getResourceKey((Structure) (Object) this).filter(BuiltinStructures.ANCIENT_CITY::equals).isPresent()) {
+			|| !context.registryAccess().registryOrThrow(Registries.STRUCTURE).getResourceKey((Structure) (Object) this).filter(BuiltinStructures.ANCIENT_CITY::equals).isPresent()) {
 			return height;
 		}
 		int x = QuartPos.fromBlock(context.chunkPos().getMinBlockX());
 		int z = QuartPos.fromBlock(context.chunkPos().getMinBlockZ());
-		for (int y = height; y >= context.heightAccessor().getMinY() + FLOOR_MARGIN; y -= STEP) {
-			if (context.validBiome().test(context.biomeResolver().getNoiseBiome(x, QuartPos.fromBlock(y), z))) {
+		for (int y = height; y >= context.heightAccessor().getMinBuildHeight() + FLOOR_MARGIN; y -= STEP) {
+			if (context.validBiome().test(context.biomeSource().getNoiseBiome(x, QuartPos.fromBlock(y), z, context.randomState().sampler()))) {
 				return y;
 			}
 		}

@@ -6,6 +6,7 @@ import dev.cubism.gravity.GravityEntityAccess;
 import dev.cubism.cube.SeamLayout;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundMoveVehiclePacket;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
@@ -40,15 +41,15 @@ public abstract class ServerGamePacketListenerImplMixin {
 	 * A player crosses a diagonal on its own client. The first movement in the new face region makes the same crossing
 	 * here, so the rest of the check sees a short move.
 	 */
-	@Inject(method = "handlePlayerPositionChange", at = @At("HEAD"))
-	private void cubism$followClientCrossing(
-		double requestedX, double requestedY, double requestedZ, float requestedYRot, float requestedXRot, boolean isOnGround,
-		boolean horizontalCollision, CallbackInfo ci
-	) {
+	@Inject(method = "handleMovePlayer", at = @At("HEAD"))
+	private void cubism$followClientCrossing(ServerboundMovePlayerPacket packet, CallbackInfo ci) {
 		SeamLayout layout = SeamLayout.of(this.player.level());
-		if (layout == null || this.player.isPassenger()) {
+		if (layout == null || this.player.isPassenger() || !packet.hasPosition()) {
 			return;
 		}
+		double requestedX = packet.getX(this.player.getX());
+		double requestedY = packet.getY(this.player.getY());
+		double requestedZ = packet.getZ(this.player.getZ());
 		int face = SeamInteraction.regionFace(layout, this.player.getX(), this.player.getZ());
 		int toFace = SeamInteraction.regionFace(layout, requestedX, requestedZ);
 		if (face < 0 || toFace < 0 || face == toFace) {
@@ -62,7 +63,7 @@ public abstract class ServerGamePacketListenerImplMixin {
 			((GravityEntityAccess) this.player).cubism$setSpaceFace(face);
 		}
 		Vec3 position = turned.position();
-		this.player.absSnapTo(position.x, position.y, position.z, turned.yRot(), turned.xRot());
+		this.player.absMoveTo(position.x, position.y, position.z, turned.yRot(), turned.xRot());
 		this.player.setDeltaMovement(turned.velocity());
 		this.firstGoodX = this.lastGoodX = position.x;
 		this.firstGoodY = this.lastGoodY = position.y;
@@ -84,7 +85,7 @@ public abstract class ServerGamePacketListenerImplMixin {
 		if (layout == null || vehicle == this.player || SeamCrossing.ridden(vehicle) != this.player) {
 			return;
 		}
-		Vec3 requested = packet.movingTo().position();
+		Vec3 requested = new Vec3(packet.getX(), packet.getY(), packet.getZ());
 		int face = SeamInteraction.regionFace(layout, vehicle.getX(), vehicle.getZ());
 		int toFace = SeamInteraction.regionFace(layout, requested.x, requested.z);
 		if (face < 0 || toFace < 0 || face == toFace) {
@@ -98,7 +99,7 @@ public abstract class ServerGamePacketListenerImplMixin {
 			((GravityEntityAccess) vehicle).cubism$setSpaceFace(face);
 		}
 		Vec3 position = turned.position();
-		vehicle.absSnapTo(position.x, position.y, position.z, turned.yRot(), turned.xRot());
+		vehicle.absMoveTo(position.x, position.y, position.z, turned.yRot(), turned.xRot());
 		vehicle.setDeltaMovement(turned.velocity());
 		this.vehicleFirstGoodX = this.vehicleLastGoodX = position.x;
 		this.vehicleFirstGoodY = this.vehicleLastGoodY = position.y;

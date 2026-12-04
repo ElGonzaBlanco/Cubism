@@ -33,7 +33,7 @@ public final class WholeRooms {
 		if (!(element instanceof SinglePoolElement single)) {
 			return true;
 		}
-		String path = single.getTemplateLocation().getPath();
+		String path = single.template.left().map(net.minecraft.resources.ResourceLocation::getPath).orElse("");
 		if (path.contains("/atrium/")) {
 			return true;
 		}

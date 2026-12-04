@@ -18,11 +18,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(Minecraft.class)
 public abstract class MinecraftMixin {
-	@ModifyExpressionValue(method = "pick", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/player/LocalPlayer;raycastHitResult(FLnet/minecraft/world/entity/Entity;)Lnet/minecraft/world/phys/HitResult;"))
-	private HitResult cubism$targetOwnerBlock(HitResult hit) {
-		return SeamClient.layout == null ? hit : SeamInteraction.toOwner(SeamClient.layout, hit);
-	}
-
 	@Inject(method = "doWorldLoad", at = @At("HEAD"))
 	private void cubism$traceWorldLoad(CallbackInfo ci) {
 		LoadTraceClient.beginIfIdle("singleplayer world opened");
@@ -34,8 +29,8 @@ public abstract class MinecraftMixin {
 		LoadTrace.event("client: integrated server ready, connecting");
 	}
 
-	@Inject(method = "renderFrame", at = @At("HEAD"))
-	private void cubism$traceFrame(CallbackInfo ci) {
+	@Inject(method = "runTick", at = @At("HEAD"))
+	private void cubism$traceFrame(boolean renderLevel, CallbackInfo ci) {
 		LoadTraceClient.frame((Minecraft) (Object) this);
 	}
 }

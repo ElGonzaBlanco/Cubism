@@ -60,17 +60,18 @@ public abstract class StructureMixin {
 	 */
 	@WrapMethod(method = "generate")
 	private StructureStart cubism$startFits(
-		Holder<Structure> selected, ResourceKey<Level> dimension, RegistryAccess registryAccess, ChunkGenerator chunkGenerator,
-		BiomeSource biomeSource, Climate.Sampler climateSampler, RandomState randomState, StructureTemplateManager templates, long seed,
-		ChunkPos chunk, int references, LevelHeightAccessor heightAccessor, Predicate<Holder<Biome>> validBiome, Operation<StructureStart> original
+		RegistryAccess registryAccess, ChunkGenerator chunkGenerator, BiomeSource biomeSource, RandomState randomState,
+		StructureTemplateManager templates, long seed, ChunkPos chunk, int references, LevelHeightAccessor heightAccessor,
+		Predicate<Holder<Biome>> validBiome, Operation<StructureStart> original
 	) {
 		SeamLayout layout = SeamLayout.of(chunkGenerator);
+		Holder<Structure> selected = registryAccess.registryOrThrow(net.minecraft.core.registries.Registries.STRUCTURE).wrapAsHolder((Structure) (Object) this);
 		if (layout != null && layout.nether && selected.is(BuiltinStructures.BASTION_REMNANT)) {
 			// The bastions of a finite Nether are guaranteed, and the faces of some seeds are all basalt deltas.
 			validBiome = biome -> true;
 		}
 		StructureStart start = original.call(
-			selected, dimension, registryAccess, chunkGenerator, biomeSource, climateSampler, randomState, templates, seed, chunk, references, heightAccessor, validBiome);
+			registryAccess, chunkGenerator, biomeSource, randomState, templates, seed, chunk, references, heightAccessor, validBiome);
 		if (!start.isValid() || layout == null) {
 			return start;
 		}
@@ -87,7 +88,7 @@ public abstract class StructureMixin {
 				break;
 			}
 			StructureStart retry = original.call(
-				selected, dimension, registryAccess, chunkGenerator, biomeSource, climateSampler, randomState, templates, seed, moved, references, heightAccessor, validBiome);
+				registryAccess, chunkGenerator, biomeSource, randomState, templates, seed, moved, references, heightAccessor, validBiome);
 			if (retry.isValid() && StructureMargins.settle(layout, selected, retry)) {
 				// The start stays in the chunk of its placement, which is where vanilla looks for it.
 				return new StructureStart(selected.value(), chunk, references, new PiecesContainer(retry.getPieces()));

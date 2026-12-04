@@ -1,12 +1,11 @@
 package dev.cubism.client.gui;
 
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.ObjectSelectionList;
 import net.minecraft.client.gui.layouts.HeaderAndFooterLayout;
 import net.minecraft.client.gui.layouts.LinearLayout;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
@@ -61,7 +60,7 @@ final class PresetScreen extends Screen {
 
 	@Override
 	public void onClose() {
-		this.minecraft.gui.setScreen(this.parent);
+		this.minecraft.setScreen(this.parent);
 	}
 
 	private final class PresetList extends ObjectSelectionList<PresetList.Row> {
@@ -84,21 +83,18 @@ final class PresetScreen extends Screen {
 			}
 
 			@Override
-			public void extractContent(GuiGraphicsExtractor graphics, int mouseX, int mouseY, boolean hovered, float a) {
-				graphics.text(PresetScreen.this.font, this.preset.name(), this.getContentX() + 2, this.getContentY() + 1, 0xFFFFFFFF);
+			public void render(GuiGraphics graphics, int index, int top, int left, int width, int height, int mouseX, int mouseY, boolean hovered, float a) {
+				graphics.drawString(PresetScreen.this.font, this.preset.name(), left + 2, top + 1, 0xFFFFFFFF);
 				// The description wraps inside the row, which ends before the scrollbar.
-				List<FormattedCharSequence> lines = PresetScreen.this.font.split(this.preset.description(), this.getContentWidth() - 4);
+				List<FormattedCharSequence> lines = PresetScreen.this.font.split(this.preset.description(), width - 4);
 				for (int i = 0; i < Math.min(lines.size(), DESCRIPTION_LINES); i++) {
-					graphics.text(PresetScreen.this.font, lines.get(i), this.getContentX() + 2, this.getContentY() + 11 + 10 * i, 0xFF808080);
+					graphics.drawString(PresetScreen.this.font, lines.get(i), left + 2, top + 11 + 10 * i, 0xFF808080);
 				}
 			}
 
 			@Override
-			public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+			public boolean mouseClicked(double mouseX, double mouseY, int button) {
 				PresetList.this.setSelected(this);
-				if (doubleClick) {
-					PresetScreen.this.use();
-				}
 				return true;
 			}
 

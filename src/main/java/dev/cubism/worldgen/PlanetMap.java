@@ -13,10 +13,10 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeResolver;
+import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.RandomState;
-import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -60,7 +60,8 @@ public final class PlanetMap {
 		long start = System.nanoTime();
 		ChunkGenerator generator = level.getChunkSource().getGenerator();
 		RandomState random = level.getChunkSource().randomState();
-		BiomeResolver biomes = generator.getBiomeSource().createResolver(random.createClimateSampler(SamplerContext.builder().enableCaches().build()));
+		Climate.Sampler sampler = random.sampler();
+		BiomeResolver biomes = (x, y, z, climate) -> generator.getBiomeSource().getNoiseBiome(x, y, z, sampler);
 		int sea = generator.getSeaLevel();
 		ByteArrayOutputStream bytes = new ByteArrayOutputStream(SeamLayout.FACES.length * (CELLS + 1) * (CELLS + 1) * BYTES_PER_NODE);
 		try (DataOutputStream out = new DataOutputStream(bytes)) {
@@ -72,7 +73,7 @@ public final class PlanetMap {
 						int floor = generator.getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, level, random);
 						boolean water = floor <= sea;
 						int top = water ? sea : floor;
-						Biome biome = biomes.getNoiseBiome(x >> 2, top >> 2, z >> 2).value();
+						Biome biome = biomes.getNoiseBiome(x >> 2, top >> 2, z >> 2, sampler).value();
 						int rgb = color(biome, x, z, top - sea, water, sea - floor);
 						out.writeShort(top - layout.surfaceY);
 						out.writeByte(rgb >> 16);

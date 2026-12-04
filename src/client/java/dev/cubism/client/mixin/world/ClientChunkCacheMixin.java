@@ -67,7 +67,7 @@ public abstract class ClientChunkCacheMixin {
 			LevelChunk chunk = access.cubism$detachIfSeam(index, x, z, this.storageRadius);
 			if (chunk != null) {
 				LoadTraceClient.count("chunk.toSeam");
-				this.seamChunks.put(chunk.getPos().pack(), chunk);
+				this.seamChunks.put(chunk.getPos().toLong(), chunk);
 				SeamRenderer.onChunkMovedToSeam(chunk.getPos());
 				SeamRenderer.onChunkLoaded(chunk.getPos());
 			}
@@ -76,7 +76,7 @@ public abstract class ClientChunkCacheMixin {
 		while (iterator.hasNext()) {
 			LevelChunk chunk = iterator.next();
 			ChunkPos pos = chunk.getPos();
-			if (!this.cubism$isSeamChunk(pos.x(), pos.z())) {
+			if (!this.cubism$isSeamChunk(pos.x, pos.z)) {
 				iterator.remove();
 				LoadTraceClient.count("chunk.toVanilla");
 				SeamRenderer.onChunkMovedToVanilla(pos);
@@ -106,36 +106,41 @@ public abstract class ClientChunkCacheMixin {
 	}
 
 	@Inject(method = "replaceWithPacketData", at = @At("HEAD"), cancellable = true)
-	private void cubism$storeSeamChunk(int chunkX, int chunkZ, ClientboundLevelChunkPacketData data, CallbackInfoReturnable<LevelChunk> cir) {
+	private void cubism$storeSeamChunk(
+		int chunkX, int chunkZ, net.minecraft.network.FriendlyByteBuf buf, net.minecraft.nbt.CompoundTag tag,
+		java.util.function.Consumer<net.minecraft.network.protocol.game.ClientboundLevelChunkPacketData.BlockEntityTagOutput> consumer,
+		CallbackInfoReturnable<LevelChunk> cir
+	) {
 		if (!this.cubism$isSeamChunk(chunkX, chunkZ)) {
 			return;
 		}
 		ChunkPos pos = new ChunkPos(chunkX, chunkZ);
 		LoadTraceClient.count("packet.seamStore");
-		LevelChunk chunk = this.seamChunks.get(pos.pack());
+		LevelChunk chunk = this.seamChunks.get(pos.toLong());
 		if (chunk == null) {
 			chunk = new LevelChunk(this.level, pos);
-			this.seamChunks.put(pos.pack(), chunk);
+			this.seamChunks.put(pos.toLong(), chunk);
 		}
-		chunk.replaceWithPacketData(chunkX, chunkZ, data);
+		chunk.replaceWithPacketData(buf, tag, consumer);
 		this.level.onChunkLoaded(pos);
-		if (SeamClient.SODIUM) {
-			dev.cubism.client.compat.sodium.SodiumLink.blockData(this.level, chunkX, chunkZ);
-		}
 		SeamRenderer.onChunkLoaded(pos);
 		SeamRenderer.markAcrossSeamsDirty(pos);
 		cir.setReturnValue(chunk);
 	}
 
 	@Inject(method = "replaceWithPacketData", at = @At("RETURN"))
-	private void cubism$remeshAcrossSeams(int chunkX, int chunkZ, ClientboundLevelChunkPacketData data, CallbackInfoReturnable<LevelChunk> cir) {
+	private void cubism$remeshAcrossSeams(
+		int chunkX, int chunkZ, net.minecraft.network.FriendlyByteBuf buf, net.minecraft.nbt.CompoundTag tag,
+		java.util.function.Consumer<net.minecraft.network.protocol.game.ClientboundLevelChunkPacketData.BlockEntityTagOutput> consumer,
+		CallbackInfoReturnable<LevelChunk> cir
+	) {
 		SeamRenderer.markAcrossSeamsDirty(new ChunkPos(chunkX, chunkZ));
 	}
 
 	@Inject(method = "getChunk(IILnet/minecraft/world/level/chunk/status/ChunkStatus;Z)Lnet/minecraft/world/level/chunk/LevelChunk;", at = @At("HEAD"), cancellable = true)
 	private void cubism$getSeamChunk(int chunkX, int chunkZ, ChunkStatus status, boolean loadOrGenerate, CallbackInfoReturnable<LevelChunk> cir) {
 		if (!this.seamChunks.isEmpty() && this.cubism$isSeamChunk(chunkX, chunkZ)) {
-			LevelChunk chunk = this.seamChunks.get(ChunkPos.pack(chunkX, chunkZ));
+			LevelChunk chunk = this.seamChunks.get(ChunkPos.asLong(chunkX, chunkZ));
 			if (chunk != null) {
 				cir.setReturnValue(chunk);
 			}
@@ -144,7 +149,7 @@ public abstract class ClientChunkCacheMixin {
 
 	@Inject(method = "drop", at = @At("HEAD"))
 	private void cubism$dropSeamChunk(ChunkPos pos, CallbackInfo ci) {
-		LevelChunk chunk = this.seamChunks.remove(pos.pack());
+		LevelChunk chunk = this.seamChunks.remove(pos.toLong());
 		LoadTraceClient.count(chunk != null ? "drop.seamStore" : "drop.vanillaStore");
 		if (chunk != null) {
 			this.level.unload(chunk);

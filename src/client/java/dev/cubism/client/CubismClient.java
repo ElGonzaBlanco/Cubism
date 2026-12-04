@@ -11,14 +11,14 @@ import dev.cubism.network.CubeNetworking;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Screenshot;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLevelEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientWorldEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.piston.MovingPistonBlock;
@@ -33,7 +33,7 @@ public class CubismClient implements ClientModInitializer {
 		CubeSky.init();
 		// Debug: writes a trace of the next seconds to logs/cubism-load-<time>.log, with the lines of DebugTrace.
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(
-			ClientCommands.literal("cubetrace").then(ClientCommands.argument("seconds", IntegerArgumentType.integer(1, 600)).executes(context -> {
+			ClientCommandManager.literal("cubetrace").then(ClientCommandManager.argument("seconds", IntegerArgumentType.integer(1, 600)).executes(context -> {
 				LoadTrace.enabled = true;
 				LoadTraceClient.begin("/cubetrace");
 				LoadTrace.endAfter(IntegerArgumentType.getInteger(context, "seconds") * 1000L);
@@ -42,14 +42,14 @@ public class CubismClient implements ClientModInitializer {
 			}))));
 		if (ClientConfig.debugCommands) {
 			ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(
-				ClientCommands.literal("cubelight").executes(context -> DebugLight.print())));
+				ClientCommandManager.literal("cubelight").executes(context -> DebugLight.print())));
 			ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(
-				ClientCommands.literal("cubevoxy").then(ClientCommands.literal("hide").then(
-					ClientCommands.argument("mode", IntegerArgumentType.integer(0, 2)).executes(context -> {
+				ClientCommandManager.literal("cubevoxy").then(ClientCommandManager.literal("hide").then(
+					ClientCommandManager.argument("mode", IntegerArgumentType.integer(0, 2)).executes(context -> {
 						ClientConfig.voxyHide = IntegerArgumentType.getInteger(context, "mode");
 						return 1;
-					}))).then(ClientCommands.literal("only").then(
-					ClientCommands.argument("face", IntegerArgumentType.integer(-1, 6)).executes(context -> {
+					}))).then(ClientCommandManager.literal("only").then(
+					ClientCommandManager.argument("face", IntegerArgumentType.integer(-1, 6)).executes(context -> {
 						ClientConfig.voxyOnly = IntegerArgumentType.getInteger(context, "face");
 						return 1;
 					})))));
@@ -63,11 +63,11 @@ public class CubismClient implements ClientModInitializer {
 			SeamClient.layout = level == null ? null : SeamLayout.of(level);
 		});
 
-		ClientPlayNetworking.registerGlobalReceiver(CubeNetworking.PlanetPayload.TYPE, (payload, context) -> context.client().execute(() -> dev.cubism.client.render.PlanetView.load(payload.data())));
+		ClientPlayNetworking.registerGlobalReceiver(CubeNetworking.PlanetPayload.TYPE, (payload, context) -> context.client().execute(() -> dev.cubism.client.render.PlanetView.receive(payload)));
 		net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> dev.cubism.client.render.PlanetView.clear());
 
 		// The seam chunks of the old level are of another cube, or of none.
-		ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE.register((client, level) -> {
+		ClientWorldEvents.AFTER_CLIENT_WORLD_CHANGE.register((client, level) -> {
 			SeamRenderer.clear();
 			SeamClient.layout = SeamLayout.of(level);
 		});
@@ -95,7 +95,7 @@ public class CubismClient implements ClientModInitializer {
 			ClientTickEvents.END_CLIENT_TICK.register(client -> {
 				File request = new File(client.gameDirectory, "screenshot.request");
 				if (request.delete()) {
-					Screenshot.grab(client, false);
+					net.minecraft.client.Screenshot.grab(client.gameDirectory, client.getMainRenderTarget(), msg -> {});
 				}
 			});
 		}

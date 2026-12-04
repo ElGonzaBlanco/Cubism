@@ -5,7 +5,7 @@ import dev.cubism.worldgen.CubeBiomeMap;
 import dev.cubism.worldgen.CubeSettings;
 import dev.cubism.worldgen.structure.CubeStructureMap;
 import dev.cubism.worldgen.structure.StructureVerifier;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
@@ -14,7 +14,6 @@ import net.minecraft.client.gui.layouts.LinearLayout;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
 import net.minecraft.client.gui.screens.worldselection.WorldCreationContext;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderGetter;
 import net.minecraft.core.HolderLookup;
@@ -24,7 +23,7 @@ import net.minecraft.locale.Language;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentUtils;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.biome.Biome;
@@ -83,7 +82,7 @@ public class CustomizeCubismScreen extends Screen {
 	/** A typed seed loads after this many ticks without a key. */
 	private static final int TYPING_PAUSE_TICKS = 20;
 	private static final float SIDE_SHARE = 0.32F;
-	private static final Identifier LIST_BACKGROUND = Identifier.withDefaultNamespace("textures/gui/menu_list_background.png");
+	private static final ResourceLocation LIST_BACKGROUND = ResourceLocation.withDefaultNamespace("textures/gui/menu_list_background.png");
 
 	static final List<Preset> PRESETS = List.of(
 		Preset.of("none", List.of(), List.of()),
@@ -108,7 +107,7 @@ public class CustomizeCubismScreen extends Screen {
 
 	private final CreateWorldScreen parent;
 	private final HeaderAndFooterLayout layout = new HeaderAndFooterLayout(this, 33, 64);
-	private final HolderGetter<NormalNoise> noises;
+	private final HolderGetter<NormalNoise.NoiseParameters> noises;
 	private final HolderLookup<StructureSet> structureSets;
 	private final NoiseGeneratorSettings noiseSettings;
 	private final Holder<NoiseGeneratorSettings> noiseSettingsHolder;
@@ -236,10 +235,10 @@ public class CustomizeCubismScreen extends Screen {
 		LinearLayout topButtons = footer.addChild(LinearLayout.horizontal().spacing(8));
 		LinearLayout bottomButtons = footer.addChild(LinearLayout.horizontal().spacing(8));
 		topButtons.addChild(Button.builder(Component.translatable("cubism.customize.settings"), button ->
-			this.minecraft.gui.setScreen(new CubeSettingsScreen(this, this.settings, settings -> this.settings = settings))
+			this.minecraft.setScreen(new CubeSettingsScreen(this, this.settings, settings -> this.settings = settings))
 		).build());
 		topButtons.addChild(Button.builder(Component.translatable("cubism.customize.presets"), button ->
-			this.minecraft.gui.setScreen(new PresetScreen(this, PRESETS, this::usePreset))
+			this.minecraft.setScreen(new PresetScreen(this, PRESETS, this::usePreset))
 		).build());
 		bottomButtons.addChild(Button.builder(CommonComponents.GUI_DONE, button -> {
 			this.applySettings();
@@ -280,8 +279,10 @@ public class CustomizeCubismScreen extends Screen {
 		int height = this.layout.getContentHeight();
 		int side = Math.round(this.width * SIDE_SHARE);
 		int middle = this.width - 2 * side;
-		this.biomeList.updateSizeAndPosition(side, height, 0, top);
-		this.structureList.updateSizeAndPosition(side, height, this.width - side, top);
+		this.biomeList.updateSizeAndPosition(side, height, top);
+		this.biomeList.setX(0);
+		this.structureList.updateSizeAndPosition(side, height, top);
+		this.structureList.setX(this.width - side);
 
 		int left = side + GAP;
 		int inner = middle - 2 * GAP;
@@ -299,16 +300,16 @@ public class CustomizeCubismScreen extends Screen {
 	}
 
 	@Override
-	public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
-		super.extractBackground(graphics, mouseX, mouseY, a);
+	public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float a) {
+		super.renderBackground(graphics, mouseX, mouseY, a);
 		// The lists draw their own background and separators. This is the same for the middle column.
 		int side = Math.round(this.width * SIDE_SHARE);
 		int top = this.layout.getHeaderHeight();
 		int height = this.layout.getContentHeight();
 		int middle = this.width - 2 * side;
-		graphics.blit(RenderPipelines.GUI_TEXTURED, LIST_BACKGROUND, side, top, (float) side, (float) top, middle, height, 32, 32);
-		graphics.blit(RenderPipelines.GUI_TEXTURED, Screen.HEADER_SEPARATOR, side, top - 2, 0.0F, 0.0F, middle, 2, 32, 2);
-		graphics.blit(RenderPipelines.GUI_TEXTURED, Screen.FOOTER_SEPARATOR, side, top + height, 0.0F, 0.0F, middle, 2, 32, 2);
+		graphics.blit(LIST_BACKGROUND, side, top, (float) side, (float) top, middle, height, 32, 32);
+		graphics.blit(Screen.HEADER_SEPARATOR, side, top - 2, 0.0F, 0.0F, middle, 2, 32, 2);
+		graphics.blit(Screen.FOOTER_SEPARATOR, side, top + height, 0.0F, 0.0F, middle, 2, 32, 2);
 	}
 
 	@Override
@@ -349,13 +350,13 @@ public class CustomizeCubismScreen extends Screen {
 		this.settings = this.settings.withTemperature(preset.temperature).withHumidity(preset.humidity);
 		this.requiredBiomes.clear();
 		for (Holder<Biome> biome : this.biomeSource.possibleBiomes()) {
-			if (biome.unwrapKey().map(key -> preset.biomes.contains(key.identifier())).orElse(false)) {
+			if (biome.unwrapKey().map(key -> preset.biomes.contains(key.location())).orElse(false)) {
 				this.requiredBiomes.add(biome);
 			}
 		}
 		this.requiredStructures.clear();
 		for (Holder<StructureSet> set : this.structureCandidates) {
-			set.unwrapKey().filter(key -> preset.structures.contains(key.identifier())).ifPresent(this.requiredStructures::add);
+			set.unwrapKey().filter(key -> preset.structures.contains(key.location())).ifPresent(this.requiredStructures::add);
 		}
 		if (!this.requiredBiomes.isEmpty() || !this.requiredStructures.isEmpty()) {
 			this.startSearch();
@@ -701,12 +702,12 @@ public class CustomizeCubismScreen extends Screen {
 	}
 
 	private static Component structureName(ResourceKey<StructureSet> key) {
-		String translationKey = "cubism.customize.structure." + key.identifier().getPath();
+		String translationKey = "cubism.customize.structure." + key.location().getPath();
 		if (Language.getInstance().has(translationKey)) {
 			return Component.translatable(translationKey);
 		}
 		StringBuilder name = new StringBuilder();
-		for (String word : key.identifier().getPath().split("_")) {
+		for (String word : key.location().getPath().split("_")) {
 			name.append(name.isEmpty() ? "" : " ").append(word.substring(0, 1).toUpperCase(Locale.ROOT)).append(word.substring(1));
 		}
 		return Component.literal(name.toString());
@@ -736,7 +737,7 @@ public class CustomizeCubismScreen extends Screen {
 
 	@Override
 	public void onClose() {
-		this.minecraft.gui.setScreen(this.parent);
+		this.minecraft.setScreen(this.parent);
 	}
 
 	/** The counts of one search, which its threads update. Rates are the share of the tried seeds that had the item. */
@@ -775,7 +776,7 @@ public class CustomizeCubismScreen extends Screen {
 	}
 
 	/** A set of required biomes and structures, by their ids in the minecraft namespace. */
-	record Preset(Component name, Component description, Set<Identifier> biomes, Set<Identifier> structures, int temperature, int humidity) {
+	record Preset(Component name, Component description, Set<ResourceLocation> biomes, Set<ResourceLocation> structures, int temperature, int humidity) {
 		static Preset of(String key, List<String> biomes, List<String> structures) {
 			return new Preset(
 				Component.translatable("cubism.customize.preset." + key),
@@ -793,8 +794,8 @@ public class CustomizeCubismScreen extends Screen {
 			);
 		}
 
-		private static Set<Identifier> ids(List<String> paths) {
-			return Set.copyOf(paths.stream().map(Identifier::withDefaultNamespace).toList());
+		private static Set<ResourceLocation> ids(List<String> paths) {
+			return Set.copyOf(paths.stream().map(ResourceLocation::withDefaultNamespace).toList());
 		}
 	}
 }

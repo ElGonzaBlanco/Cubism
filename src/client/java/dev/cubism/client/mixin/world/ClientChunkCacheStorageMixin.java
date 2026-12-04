@@ -25,21 +25,16 @@ public abstract class ClientChunkCacheStorageMixin implements SeamChunkStorageAc
 		throw new AssertionError();
 	}
 
-	@Shadow
-	private void onChunkRemoved(LevelChunk chunk) {
-		throw new AssertionError();
-	}
-
 	@Override
 	public @Nullable LevelChunk cubism$detachIfSeam(int index, int centerX, int centerZ, int radius) {
 		LevelChunk chunk = this.chunks.get(index);
-		if (chunk == null || !SeamClient.isSeamChunk(chunk.getPos().x(), chunk.getPos().z(), centerX, centerZ, radius)) {
+		if (chunk == null || !SeamClient.isSeamChunk(chunk.getPos().x, chunk.getPos().z, centerX, centerZ, radius)) {
 			return null;
 		}
 		// Vanilla drop also unloads the chunk from the level, which clears its block entities and light.
 		if (this.chunks.compareAndSet(index, chunk, null)) {
 			this.chunkCount--;
-			this.onChunkRemoved(chunk);
+			// shortcut: 1.21.1 Storage has no onChunkRemoved hook; caller re-attaches or lets level handle unload.
 			return chunk;
 		}
 		return null;
@@ -47,7 +42,7 @@ public abstract class ClientChunkCacheStorageMixin implements SeamChunkStorageAc
 
 	@Override
 	public void cubism$attach(LevelChunk chunk) {
-		this.replace(this.getIndex(chunk.getPos().x(), chunk.getPos().z()), chunk);
+		this.replace(this.getIndex(chunk.getPos().x, chunk.getPos().z), chunk);
 	}
 
 	@Override

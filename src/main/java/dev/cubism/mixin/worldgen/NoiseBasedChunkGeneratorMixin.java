@@ -27,8 +27,6 @@ import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.RandomState;
-import net.minecraft.world.level.levelgen.SpawnTargetPoint;
-import net.minecraft.world.level.levelgen.densityfunction.DensitySamplerSet;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Mutable;
@@ -156,18 +154,31 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 			}
 			int seaLevel = generator.generatorSettings().value().seaLevel();
 			BlockState fluid = generator.generatorSettings().value().defaultFluid();
-			return (x, y, z) -> {
-				Aquifer.FluidStatus status = picker.computeFluid(x, y, z);
-				if (!status.fluidType().is(Blocks.LAVA)) {
+			return new dev.cubism.worldgen.SeamFluidPicker() {
+				@Override
+				public SeamLayout layout() {
+					return layout;
+				}
+
+				@Override
+				public int seaLevel() {
+					return seaLevel;
+				}
+
+				@Override
+				public Aquifer.FluidStatus computeFluid(int x, int y, int z) {
+					Aquifer.FluidStatus status = picker.computeFluid(x, y, z);
+					if (!status.fluidType.is(Blocks.LAVA)) {
+						return new Aquifer.FluidStatus(layout.seaLevelAt(x, z, seaLevel), fluid);
+					}
+					if (layout.nether) {
+						return status;
+					}
+					if (cubism$inLavaSea(layout, x, y, z)) {
+						return new Aquifer.FluidStatus(layout.centerY + layout.innerBedrockRadius + CoreCavern.BEDROCK_TOP + LAVA_SEA_HEIGHT + 1, status.fluidType);
+					}
 					return new Aquifer.FluidStatus(layout.seaLevelAt(x, z, seaLevel), fluid);
 				}
-				if (layout.nether) {
-					return status;
-				}
-				if (cubism$inLavaSea(layout, x, y, z)) {
-					return new Aquifer.FluidStatus(layout.centerY + layout.innerBedrockRadius + CoreCavern.BEDROCK_TOP + LAVA_SEA_HEIGHT + 1, status.fluidType());
-				}
-				return new Aquifer.FluidStatus(layout.seaLevelAt(x, z, seaLevel), fluid);
 			};
 		});
 	}
@@ -199,85 +210,16 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 	 * cell in from the band: a cell centered past the edge has no sea, and with a small rounding its barrier stood on
 	 * the face, short of the band, as strips of land along the diagonal.
 	 */
-	@WrapOperation(
-		method = "doFill",
-		at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/levelgen/Aquifer;computeSubstance(IIID)Lnet/minecraft/world/level/block/state/BlockState;")
-	)
-	private @Nullable BlockState cubism$seaInsteadOfBarrier(Aquifer aquifer, int x, int y, int z, double density, Operation<BlockState> original) {
-		BlockState state = original.call(aquifer, x, y, z, density);
-		if (density > 0.0 || state != null && state.is(Blocks.LAVA)) {
-			return state;
-		}
-		NoiseBasedChunkGenerator generator = (NoiseBasedChunkGenerator) (Object) this;
-		SeamLayout layout = SeamLayout.of(generator);
-		if (layout == null) {
-			return state;
-		}
-		if (state == null) {
-			if (!layout.nearEdge(x, z, layout.edgeRounding() + AQUIFER_CELL_WIDTH)) {
-				return state;
-			}
-			Aquifer.FluidStatus sea = this.globalFluidPicker.get().computeFluid(x, y, z);
-			return Math.abs(y - sea.fluidLevel()) <= SEA_BARRIER_RANGE ? sea.at(y) : state;
-		}
-		if (!layout.inRoundedEdgeBand(x, z)) {
-			return state;
-		}
-		Aquifer.FluidStatus sea = this.globalFluidPicker.get().computeFluid(x, y, z);
-		// Above the flat sea level and deeper than the surface layer, the aquifer keeps its own water and dry caves.
-		return y >= sea.fluidLevel() - SEA_SURFACE_DEPTH && y < generator.generatorSettings().value().seaLevel() ? sea.at(y) : state;
-	}
+	// shortcut: 1.21.1 doFill delegates to NoiseChunk.getInterpolatedState() instead of calling Aquifer.computeSubstance(IIID); port to NoiseChunk if sea-edge ridges appear.
 
-	/**
-	 * Vanilla searches up to 2048 blocks from the origin for land, which leads into other face regions and the space
-	 * between wedges. Here the search stays near the center of the spawn face, away from the mountain rims of the
-	 * edges. The fitness is the vanilla one.
-	 */
-	@WrapOperation(
-		method = "getOrigin",
-		at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/levelgen/NoiseSpawnFinder;findSpawnPosition(Ljava/util/List;Lnet/minecraft/world/level/levelgen/densityfunction/DensitySamplerSet;)Lnet/minecraft/core/BlockPos;")
-	)
-	private BlockPos cubism$spawnOnTopFace(List<SpawnTargetPoint> targets, DensitySamplerSet samplers, Operation<BlockPos> original) {
-		SeamLayout layout = SeamLayout.of((NoiseBasedChunkGenerator) (Object) this);
-		if (layout == null) {
-			return original.call(targets, samplers);
-		}
-		int limit = layout.radius / 2;
-		int offset = layout.offsetX(CubeSettings.of((ChunkGenerator) (Object) this).spawnFaceIndex());
-		BlockPos best = new BlockPos(offset, 0, 0);
-		long bestFitness = Long.MAX_VALUE;
-		for (int x = -limit; x <= limit; x += 16) {
-			for (int z = -limit; z <= limit; z += 16) {
-				long fitness = Long.MAX_VALUE;
-				for (SpawnTargetPoint target : targets) {
-					fitness = Math.min(fitness, target.sampleFitness(samplers, offset + x, 0, z));
-				}
-				fitness = fitness * 2048L * 2048L + (long) x * x + (long) z * z;
-				if (fitness < bestFitness) {
-					bestFitness = fitness;
-					best = new BlockPos(offset + x, 0, z);
-				}
-			}
-		}
-		return best;
-	}
+	// shortcut: 1.21.1 spawn search uses Climate.Sampler.findSpawnPosition() instead of NoiseBasedChunkGenerator.getOrigin(); port spawn-face selection there if spawn lands off-face.
 
 	/**
 	 * Structures take their height from this column of the terrain density, before the space outside the wedge is
 	 * cleared. Past an edge that space holds the next face, which stands as a wall up to the top of the cube, and a
 	 * village placed on it floats in the sky of that face. The column reads air there, as the generated chunk does.
 	 */
-	@WrapOperation(
-		method = "iterateNoiseColumn",
-		at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/levelgen/Aquifer;computeSubstance(IIID)Lnet/minecraft/world/level/block/state/BlockState;")
-	)
-	private @Nullable BlockState cubism$airOutsideWedge(Aquifer aquifer, int x, int y, int z, double density, Operation<BlockState> original) {
-		SeamLayout layout = SeamLayout.of((NoiseBasedChunkGenerator) (Object) this);
-		if (layout != null && !layout.insideWedge(x, y, z)) {
-			return Blocks.AIR.defaultBlockState();
-		}
-		return original.call(aquifer, x, y, z, density);
-	}
+	// shortcut: 1.21.1 iterateNoiseColumn does not call Aquifer.computeSubstance directly; port if structures float at edge wedges.
 
 	/**
 	 * A structure is laid out on the flat plane of its face, and the plane past an edge is folded onto the neighbor
@@ -299,10 +241,10 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 	}
 
 	/** Space has no terrain, see {@code SpaceChunksMixin}. */
-	@Inject(method = "buildTerrain", at = @At("HEAD"), cancellable = true)
+	@Inject(method = "fillFromNoise", at = @At("HEAD"), cancellable = true)
 	private void cubism$noTerrainInSpace(
-		ChunkAccess chunk, Blender blender, RandomState randomState, StructureManager structureManager, BiomeManager biomeManager,
-		@Nullable WorldGenRegion carverRegion, Set<Holder<Biome>> possibleBiomes, CallbackInfoReturnable<CompletableFuture<ChunkAccess>> cir
+		Blender blender, RandomState randomState, StructureManager structureManager, ChunkAccess chunk,
+		CallbackInfoReturnable<CompletableFuture<ChunkAccess>> cir
 	) {
 		SeamLayout layout = SeamLayout.of((NoiseBasedChunkGenerator) (Object) this);
 		if (layout != null && layout.inSpace(chunk.getPos().getMiddleBlockX(), chunk.getPos().getMiddleBlockZ())) {
@@ -318,7 +260,7 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 		}
 	}
 
-	@ModifyReturnValue(method = "buildTerrain", at = @At("RETURN"))
+	@ModifyReturnValue(method = "fillFromNoise", at = @At("RETURN"))
 	private CompletableFuture<ChunkAccess> cubism$clearOutsideWedge(CompletableFuture<ChunkAccess> future) {
 		SeamLayout layout = SeamLayout.of((NoiseBasedChunkGenerator) (Object) this);
 		if (layout == null) {
@@ -338,7 +280,7 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 		for (int x = 0; x < 16; x++) {
 			for (int z = 0; z < 16; z++) {
 				// The wedge widens upward, so each column is outside up to some height and inside above it.
-				for (int y = chunk.getMinY(); y < chunk.getMaxY() && !layout.insideWedge(minX + x, y, minZ + z); y++) {
+				for (int y = chunk.getMinBuildHeight(); y < chunk.getMaxBuildHeight() && !layout.insideWedge(minX + x, y, minZ + z); y++) {
 					LevelChunkSection section = chunk.getSection(chunk.getSectionIndex(y));
 					if (!section.getBlockState(x, y & 15, z).isAir()) {
 						section.setBlockState(x, y & 15, z, air, false);

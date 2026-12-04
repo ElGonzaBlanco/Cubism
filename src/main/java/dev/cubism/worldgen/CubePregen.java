@@ -9,7 +9,7 @@ import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
-import net.minecraft.util.Util;
+import net.minecraft.Util;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import org.jspecify.annotations.Nullable;
@@ -31,7 +31,7 @@ public final class CubePregen {
 	 * plants, only when a chunk starts to tick. At full level that work stays in the chunk and runs when a player first
 	 * comes near, which makes the first visit slow.
 	 */
-	public static final TicketType TICKET = new TicketType(0L, TicketType.FLAG_LOADING);
+	public static final TicketType<ChunkPos> TICKET = TicketType.create("cubism:pregen", java.util.Comparator.comparingLong(ChunkPos::toLong), 0);
 	private static final int TICKET_RADIUS = 1;
 	/** Chunks with a ticket at one time. More keeps the worker threads busy, but holds more chunks in memory. */
 	private static final int IN_FLIGHT = 192;
@@ -102,8 +102,8 @@ public final class CubePregen {
 	 * {@code -b}, and the spawn face looks toward the viewer.
 	 */
 	public static Vec3i[] viewAxes(Direction spawnFace) {
-		Vec3i n = spawnFace.getUnitVec3i();
-		Vec3i a = Arrays.stream(Direction.values()).map(Direction::getUnitVec3i)
+		Vec3i n = spawnFace.getNormal();
+		Vec3i a = Arrays.stream(Direction.values()).map(Direction::getNormal)
 			.filter(axis -> axis.getX() * n.getX() + axis.getY() * n.getY() + axis.getZ() * n.getZ() == 0).findFirst().orElseThrow();
 		return new Vec3i[] {a, a.cross(n)};
 	}
@@ -117,7 +117,7 @@ public final class CubePregen {
 	private static long[] columns(SeamLayout layout, CubeSettings.Pregen pregen, int spawnFace) {
 		int side = layout.spacing / 16;
 		int[] out = new int[3];
-		Vec3i normal = SeamLayout.FACES[spawnFace].getUnitVec3i();
+		Vec3i normal = SeamLayout.FACES[spawnFace].getNormal();
 		Vec3i[] axes = viewAxes(SeamLayout.FACES[spawnFace]);
 		int r = layout.radius;
 		int minHeight = r - SPAWN_FACE_MARGIN * 16;
@@ -151,7 +151,7 @@ public final class CubePregen {
 						int rank = face == spawnFace ? 0 : SeamLayout.FACES[face] == SeamLayout.FACES[spawnFace].getOpposite() ? 2 : 1;
 						key = spiral(1 + rank * SeamLayout.FACES.length + face, i - side / 2, j - side / 2);
 					}
-					columns.add(ChunkPos.pack(chunkX, chunkZ));
+					columns.add(ChunkPos.asLong(chunkX, chunkZ));
 					keys.add(key);
 				}
 			}
@@ -222,9 +222,9 @@ public final class CubePregen {
 		ServerChunkCache chunks = this.level.getChunkSource();
 		ChunkMapAccessor chunkMap = (ChunkMapAccessor) chunks.chunkMap;
 		this.inFlight.removeIf(pos -> {
-			ChunkHolder holder = chunks.chunkMap.getUpdatingChunkIfPresent(pos.pack());
+			ChunkHolder holder = chunks.chunkMap.getUpdatingChunkIfPresent(pos.toLong());
 			if (holder != null && holder.getTickingChunk() != null) {
-				chunks.removeTicketWithRadius(TICKET, pos, TICKET_RADIUS);
+				chunks.removeRegionTicket(TICKET, pos, TICKET_RADIUS, pos);
 				Progress tracked = progress;
 				if (tracked != null) {
 					tracked.markFull(pos);
@@ -236,15 +236,15 @@ public final class CubePregen {
 			return false;
 		});
 		this.unloading.removeIf(pos -> {
-			if (chunks.chunkMap.getUpdatingChunkIfPresent(pos.pack()) == null && !chunkMap.cubism$pendingUnloads().containsKey(pos.pack())) {
+			if (chunks.chunkMap.getUpdatingChunkIfPresent(pos.toLong()) == null && !chunkMap.cubism$pendingUnloads().containsKey(pos.toLong())) {
 				this.done++;
 				return true;
 			}
 			return false;
 		});
 		while (this.inFlight.size() < IN_FLIGHT && this.next < this.order.length) {
-			ChunkPos pos = ChunkPos.unpack(this.order[this.next++]);
-			chunks.addTicketWithRadius(TICKET, pos, TICKET_RADIUS);
+			ChunkPos pos = new ChunkPos(this.order[this.next++]);
+			chunks.addRegionTicket(TICKET, pos, TICKET_RADIUS, pos);
 			this.inFlight.add(pos);
 		}
 		chunks.tick(() -> true, false);
@@ -255,7 +255,8 @@ public final class CubePregen {
 		// Chunks still waiting for their save held the server after this, and the chunk loads of the first player
 		// waited behind them.
 		if (this.written == null) {
-			this.written = chunks.chunkMap.synchronize(true);
+			chunks.save(true);
+			this.written = CompletableFuture.completedFuture(null);
 		}
 		return this.written.isDone();
 	}
@@ -302,7 +303,8 @@ public final class CubePregen {
 				byte[] faceStatus = this.status[face];
 				for (int i = 0; i < this.side; i++) {
 					for (int j = 0; j < this.side; j++) {
-						ChunkStatus latest = chunks.chunkMap.getLatestStatus(ChunkPos.pack(minX + i, minZ + j));
+						ChunkHolder holder = chunks.chunkMap.getVisibleChunkIfPresent(ChunkPos.asLong(minX + i, minZ + j));
+						ChunkStatus latest = holder == null ? null : holder.getLatestStatus();
 						if (latest != null) {
 							int index = i * this.side + j;
 							faceStatus[index] = (byte) Math.max(faceStatus[index], latest.getIndex() + 1);
@@ -318,8 +320,8 @@ public final class CubePregen {
 		 */
 		void markFull(ChunkPos pos) {
 			int face = this.layout.faceIndexAt(pos.getMiddleBlockX());
-			int i = pos.x() - Math.floorDiv(this.layout.offsetX(face) - this.layout.spacing / 2, 16);
-			int j = pos.z() - Math.floorDiv(-this.layout.spacing / 2, 16);
+			int i = pos.x - Math.floorDiv(this.layout.offsetX(face) - this.layout.spacing / 2, 16);
+			int j = pos.z - Math.floorDiv(-this.layout.spacing / 2, 16);
 			if (i >= 0 && j >= 0 && i < this.side && j < this.side) {
 				this.status[face][i * this.side + j] = (byte) (ChunkStatus.FULL.getIndex() + 1);
 			}

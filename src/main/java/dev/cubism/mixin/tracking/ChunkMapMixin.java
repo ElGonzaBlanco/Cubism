@@ -1,6 +1,8 @@
 package dev.cubism.mixin.tracking;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import dev.cubism.debug.LoadTrace;
 import dev.cubism.seam.SeamInteraction;
@@ -14,7 +16,7 @@ import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ChunkTrackingView;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.util.TriState;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.Vec3;
@@ -39,7 +41,7 @@ public abstract class ChunkMapMixin {
 	@Shadow private volatile Long2ObjectLinkedOpenHashMap<ChunkHolder> visibleChunkMap;
 
 	@Shadow
-	protected abstract boolean anyPlayerCloseEnoughForSpawningInternal(ChunkPos pos);
+	protected abstract boolean anyPlayerCloseEnoughForSpawning(ChunkPos pos);
 
 	@Shadow
 	protected abstract int getPlayerViewDistance(ServerPlayer player);
@@ -60,7 +62,7 @@ public abstract class ChunkMapMixin {
 		LoadTrace.LOADS.incrementAndGet();
 	}
 
-	@Inject(method = "save(Lnet/minecraft/world/level/chunk/ChunkAccess;)Z", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/chunk/storage/SerializableChunkData;copyOf(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/level/chunk/ChunkAccess;)Lnet/minecraft/world/level/chunk/storage/SerializableChunkData;"))
+	@Inject(method = "save(Lnet/minecraft/world/level/chunk/ChunkAccess;)Z", at = @At("HEAD"))
 	private void cubism$countSave(CallbackInfoReturnable<Boolean> cir) {
 		LoadTrace.SAVES.incrementAndGet();
 	}
@@ -86,8 +88,8 @@ public abstract class ChunkMapMixin {
 			LongOpenHashSet loose = new LongOpenHashSet();
 			layout.collectNeighborChunks(player.getBlockX(), player.getBlockY(), player.getBlockZ(), seamDistance + SEAM_HOLD_CHUNKS, loose);
 			previous.forEach(pos -> {
-				if (loose.contains(pos.pack())) {
-					seamChunks.add(pos.pack());
+				if (loose.contains(pos.toLong())) {
+					seamChunks.add(pos.toLong());
 				}
 			});
 		}
@@ -123,47 +125,31 @@ public abstract class ChunkMapMixin {
 			return;
 		}
 		if (next instanceof SeamTrackingView to && !(previous instanceof SeamTrackingView from && from.base().center().equals(to.base().center()))) {
-			player.connection.send(new ClientboundSetChunkCacheCenterPacket(to.base().center().x(), to.base().center().z()));
+			player.connection.send(new ClientboundSetChunkCacheCenterPacket(to.base().center().x, to.base().center().z));
 		}
 		SeamTrackingView.difference(previous, next, pos -> this.markChunkPendingToSend(player, pos), pos -> dropChunk(player, pos));
 		player.setChunkTrackingView(next);
 	}
 
 	// A player near a seam counts as close to the spawn chunks across it, at the distance the seam shows.
-	@ModifyExpressionValue(method = "playerIsCloseEnoughForSpawning", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerPlayer;position()Lnet/minecraft/world/phys/Vec3;"))
-	private Vec3 cubism$playerInChunkRegion(Vec3 position, @Local(argsOnly = true) ChunkPos pos) {
+	@WrapOperation(method = "playerIsCloseEnoughForSpawning", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ChunkMap;euclideanDistanceSquared(Lnet/minecraft/world/level/ChunkPos;Lnet/minecraft/world/entity/Entity;)D"))
+	private double cubism$playerInChunkRegion(ChunkPos pos, Entity entity, Operation<Double> original) {
 		SeamLayout layout = SeamLayout.of(this.level);
-		return layout == null ? position : SeamInteraction.intoRegionOf(layout, position, pos.getMiddleBlockX(), pos.getMiddleBlockZ());
+		if (layout == null) {
+			return original.call(pos, entity);
+		}
+		Vec3 moved = SeamInteraction.intoRegionOf(layout, entity.position(), pos.getMiddleBlockX(), pos.getMiddleBlockZ());
+		double dx = pos.getMiddleBlockX() - moved.x;
+		double dz = pos.getMiddleBlockZ() - moved.z;
+		return dx * dx + dz * dz;
 	}
 
-	// The ticket count of vanilla only knows players in the same storage area. FALSE goes to the exact distance check.
+	// The ticket count of vanilla only knows players in the same storage area. Returning true forces the exact check.
 	@ModifyExpressionValue(
 		method = {"anyPlayerCloseEnoughForSpawning", "getPlayersCloseForSpawning"},
-		at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ChunkMap$DistanceManager;hasPlayersNearby(J)Lnet/minecraft/util/TriState;")
+		at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ChunkMap$DistanceManager;hasPlayersNearby(J)Z")
 	)
-	private TriState cubism$exactCheckAcrossSeams(TriState nearby) {
-		return nearby == TriState.FALSE && SeamLayout.of(this.level) != null ? TriState.DEFAULT : nearby;
-	}
-
-	@Inject(method = "collectSpawningChunks", at = @At("TAIL"))
-	private void cubism$spawnInSeamChunks(List<LevelChunk> output, CallbackInfo ci) {
-		if (SeamLayout.of(this.level) == null) {
-			return;
-		}
-		LongOpenHashSet added = new LongOpenHashSet();
-		for (LevelChunk chunk : output) {
-			added.add(chunk.getPos().pack());
-		}
-		for (ServerPlayer player : this.level.players()) {
-			if (player.getChunkTrackingView() instanceof SeamTrackingView view) {
-				for (long key : view.simulatedSeamChunks()) {
-					ChunkHolder holder = added.add(key) ? this.visibleChunkMap.get(key) : null;
-					LevelChunk chunk = holder == null ? null : holder.getTickingChunk();
-					if (chunk != null && this.anyPlayerCloseEnoughForSpawningInternal(holder.getPos())) {
-						output.add(chunk);
-					}
-				}
-			}
-		}
+	private boolean cubism$exactCheckAcrossSeams(boolean nearby) {
+		return nearby || SeamLayout.of(this.level) != null;
 	}
 }

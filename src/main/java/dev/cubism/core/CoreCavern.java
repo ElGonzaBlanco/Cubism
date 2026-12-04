@@ -11,6 +11,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.feature.Feature;
+import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
+import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConfiguration;
 
 /**
  * The face of the inner bedrock cube. The caves of the terrain reach down to it (see {@code CubeCoreFloorFunction}),
@@ -19,8 +21,10 @@ import net.minecraft.world.level.levelgen.feature.Feature;
  * air next to it starts with heavy cores grown. Each cube position is written by the face that owns it, and the air
  * is read in the frame of that face, so air across a diagonal is not seen by the owner of an edge block.
  */
-public record CoreCavern() implements Feature {
-	public static final MapCodec<CoreCavern> CODEC = MapCodec.unit(CoreCavern::new);
+public final class CoreCavern extends Feature<NoneFeatureConfiguration> {
+	public CoreCavern() {
+		super(NoneFeatureConfiguration.CODEC);
+	}
 
 	/** The vanilla bedrock band is 5 blocks thick from the bottom of the storage. The cube face is its top. */
 	public static final int BEDROCK_TOP = 3;
@@ -31,12 +35,11 @@ public record CoreCavern() implements Feature {
 	private static final int EDGE_REACH = 1;
 
 	@Override
-	public MapCodec<CoreCavern> codec() {
-		return CODEC;
-	}
-
-	@Override
-	public boolean place(WorldGenLevel level, ChunkGenerator generator, RandomSource random, BlockPos origin) {
+	public boolean place(FeaturePlaceContext<NoneFeatureConfiguration> context) {
+		WorldGenLevel level = context.level();
+		ChunkGenerator generator = context.chunkGenerator();
+		RandomSource random = context.random();
+		BlockPos origin = context.origin();
 		SeamLayout layout = SeamLayout.of(level.getLevel());
 		if (layout == null || layout.nether || !layout.inRegion(origin.getX(), origin.getZ())) {
 			return false;
@@ -127,7 +130,7 @@ public record CoreCavern() implements Feature {
 	/** The lowest storage Y of a column that belongs to the wedge of the face, or above the work area if it has none. */
 	private static int columnFrom(SeamLayout layout, WorldGenLevel level, int face, int sx, int sz) {
 		int lx = sx - layout.offsetX(face);
-		return Math.max(level.getMinY(), layout.centerY + Math.max(Math.abs(lx), Math.abs(sz)));
+		return Math.max(level.getMinBuildHeight(), layout.centerY + Math.max(Math.abs(lx), Math.abs(sz)));
 	}
 
 	private static double unit(long seed, int x, int y, int z) {

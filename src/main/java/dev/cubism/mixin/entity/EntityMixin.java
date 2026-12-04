@@ -14,7 +14,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.entity.vehicle.boat.AbstractBoat;
+import net.minecraft.world.entity.vehicle.Boat;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
@@ -136,7 +136,7 @@ public abstract class EntityMixin implements GravityEntityAccess {
 	/** Boats do not step in vanilla. The ice of a frozen sea over a rounded edge stands in steps of a full block. */
 	@ModifyReturnValue(method = "maxUpStep", at = @At("RETURN"))
 	private float cubism$boatStepOnCurve(float step) {
-		return (Object) this instanceof AbstractBoat && this.cubism$onCurve() ? Math.max(step, 1.0F) : step;
+		return (Object) this instanceof Boat && this.cubism$onCurve() ? Math.max(step, 1.0F) : step;
 	}
 
 	@Inject(method = "move", at = @At("HEAD"))
@@ -212,7 +212,7 @@ public abstract class EntityMixin implements GravityEntityAccess {
 	 * for an entity faster than that margin per tick. The space region has walls at its own edges.
 	 */
 	@ModifyReturnValue(
-		method = "collectCollidersIgnoringWorldBorder(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/level/Level;Ljava/util/List;Lnet/minecraft/world/phys/AABB;)Ljava/util/List;",
+		method = "collectColliders(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/level/Level;Ljava/util/List;Lnet/minecraft/world/phys/AABB;)Ljava/util/List;",
 		at = @At("RETURN")
 	)
 	private static List<VoxelShape> cubism$stripWalls(List<VoxelShape> colliders, @Local(argsOnly = true) @Nullable Entity source, @Local(argsOnly = true) Level level, @Local(argsOnly = true) AABB box) {

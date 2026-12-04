@@ -15,6 +15,7 @@
 	"license": "MIT",
 	"icon": "assets/cubism/icon.png",
 	"environment": "*",
+	"accessWidener": "cubism.accesswidener",
 	"entrypoints": {
 		"main": [
 			"dev.cubism.CubismMod"
@@ -25,33 +26,8 @@
 	},
 	"mixins": [
 		"cubism.mixins.json",
-		"cubism.compat.voxyworldgenv3.mixins.json",
 		{
 			"config": "cubism.client.mixins.json",
-			"environment": "client"
-		},
-		{
-			"config": "cubism.compat.sodium.mixins.json",
-			"environment": "client"
-		},
-		{
-			"config": "cubism.compat.iris.mixins.json",
-			"environment": "client"
-		},
-		{
-			"config": "cubism.compat.voxy.mixins.json",
-			"environment": "client"
-		},
-		{
-			"config": "cubism.compat.entityculling.mixins.json",
-			"environment": "client"
-		},
-		{
-			"config": "cubism.compat.xaerominimap.mixins.json",
-			"environment": "client"
-		},
-		{
-			"config": "cubism.compat.xaeroworldmap.mixins.json",
 			"environment": "client"
 		}
 	],
@@ -67,9 +43,9 @@
 		}
 	},
 	"depends": {
-		"fabricloader": ">=0.20.1",
-		"minecraft": "~26.3",
-		"java": ">=25",
+		"fabricloader": ">=0.16.10",
+		"minecraft": "~1.21.1",
+		"java": ">=21",
 		"fabric-api": "*"
 	}
 }

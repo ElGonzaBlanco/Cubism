@@ -33,16 +33,19 @@ public record SeamTrackingView(
 	 */
 	public void addTickets(ServerLevel level) {
 		for (long chunk : this.nearSeamChunks) {
-			level.getChunkSource().addTicketWithRadius(CubismMod.SEAM_TICKET, ChunkPos.unpack(chunk), 1);
+			ChunkPos pos = new ChunkPos(chunk);
+			level.getChunkSource().addRegionTicket(CubismMod.SEAM_TICKET, pos, 1, pos);
 		}
 		if (!this.baseLoaded(level)) {
 			return;
 		}
 		for (long chunk : this.seamChunks) {
-			level.getChunkSource().addTicketWithRadius(CubismMod.SEAM_TICKET, ChunkPos.unpack(chunk), 1);
+			ChunkPos pos = new ChunkPos(chunk);
+			level.getChunkSource().addRegionTicket(CubismMod.SEAM_TICKET, pos, 1, pos);
 		}
 		for (long chunk : this.simulatedSeamChunks) {
-			level.getChunkSource().addTicketWithRadius(CubismMod.SEAM_SIMULATION_TICKET, ChunkPos.unpack(chunk), 2);
+			ChunkPos pos = new ChunkPos(chunk);
+			level.getChunkSource().addRegionTicket(CubismMod.SEAM_SIMULATION_TICKET, pos, 2, pos);
 		}
 	}
 
@@ -58,9 +61,9 @@ public record SeamTrackingView(
 		Long2ObjectLinkedOpenHashMap<ChunkHolder> visible = ((ChunkMapAccessor) level.getChunkSource().chunkMap).cubism$visibleChunkMap();
 		int[] count = new int[2];
 		this.base.forEach(pos -> {
-			if (this.inBase(pos.x(), pos.z(), true)) {
+			if (this.inBase(pos.x, pos.z, true)) {
 				count[0]++;
-				ChunkHolder holder = visible.get(pos.pack());
+				ChunkHolder holder = visible.get(pos.toLong());
 				if (holder != null && holder.getLatestStatus() == ChunkStatus.FULL) {
 					count[1]++;
 				}
@@ -79,7 +82,7 @@ public record SeamTrackingView(
 
 	@Override
 	public boolean contains(int chunkX, int chunkZ, boolean includeNeighbors) {
-		return this.inBase(chunkX, chunkZ, includeNeighbors) || this.seamChunks.contains(ChunkPos.pack(chunkX, chunkZ));
+		return this.inBase(chunkX, chunkZ, includeNeighbors) || this.seamChunks.contains(ChunkPos.asLong(chunkX, chunkZ));
 	}
 
 	private boolean inBase(int chunkX, int chunkZ, boolean includeNeighbors) {
@@ -90,13 +93,13 @@ public record SeamTrackingView(
 	@Override
 	public void forEach(Consumer<ChunkPos> consumer) {
 		this.base.forEach(pos -> {
-			if (this.inBase(pos.x(), pos.z(), true)) {
+			if (this.inBase(pos.x, pos.z, true)) {
 				consumer.accept(pos);
 			}
 		});
 		for (long chunk : this.seamChunks) {
-			ChunkPos pos = ChunkPos.unpack(chunk);
-			if (!this.inBase(pos.x(), pos.z(), true)) {
+			ChunkPos pos = new ChunkPos(chunk);
+			if (!this.inBase(pos.x, pos.z, true)) {
 				consumer.accept(pos);
 			}
 		}

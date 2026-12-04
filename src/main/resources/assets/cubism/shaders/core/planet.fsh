@@ -1,14 +1,15 @@
-#version 330
-#extension GL_ARB_separate_shader_objects : require
-
-#include <minecraft:dynamictransforms.glsl>
+#version 150
 
 // ColorModulator.x is the cube radius and z how far the camera is into orbit. ModelOffset is the direction toward the sun.
 // TextureMat column 3 is the camera position in the cube frame.
-layout(location = 0) in vec4 vertexColor;
-layout(location = 1) in vec3 cubePosition;
+uniform mat4 TextureMat;
+uniform vec4 ColorModulator;
+uniform vec3 ModelOffset;
 
-layout(location = 0) out vec4 fragColor;
+in vec4 vertexColor;
+in vec3 cubePosition;
+
+out vec4 fragColor;
 
 // The rounded edges of the cube surface have this radius, as in CubeTime.
 const float EDGE = 32.0;

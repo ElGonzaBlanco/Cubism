@@ -77,11 +77,11 @@ public final class SeamInteraction {
 				return null;
 			}
 			int[] back = layout.motion(ownerFace, face);
-			Vec3 normal = rotate(back, Vec3.atLowerCornerOf(hit.getDirection().getUnitVec3i()));
-			return new BlockHitResult(move(back, hit.getLocation()), Direction.getApproximateNearest(normal.x, normal.y, normal.z), pos.immutable(), hit.isInside());
+			Vec3 normal = rotate(back, Vec3.atLowerCornerOf(hit.getDirection().getNormal()));
+			return new BlockHitResult(move(back, hit.getLocation()), Direction.getNearest(normal.x, normal.y, normal.z), pos.immutable(), hit.isInside());
 		}, c -> {
 			Vec3 delta = c.getFrom().subtract(c.getTo());
-			return BlockHitResult.miss(c.getTo(), Direction.getApproximateNearest(delta.x, delta.y, delta.z), BlockPos.containing(c.getTo()));
+			return BlockHitResult.miss(c.getTo(), Direction.getNearest(delta.x, delta.y, delta.z), BlockPos.containing(c.getTo()));
 		});
 	}
 
@@ -112,8 +112,8 @@ public final class SeamInteraction {
 		}
 		int[] m = layout.motionBetween(pos.getX(), owner[0]);
 		Vec3 location = move(m, block.getLocation());
-		Vec3 normal = rotate(m, Vec3.atLowerCornerOf(block.getDirection().getUnitVec3i()));
-		Direction direction = Direction.getApproximateNearest(normal.x, normal.y, normal.z);
+		Vec3 normal = rotate(m, Vec3.atLowerCornerOf(block.getDirection().getNormal()));
+		Direction direction = Direction.getNearest(normal.x, normal.y, normal.z);
 		return new BlockHitResult(location, direction, new BlockPos(owner[0], owner[1], owner[2]), block.isInside());
 	}
 
@@ -188,18 +188,53 @@ public final class SeamInteraction {
 		return chunk == null ? Blocks.BARRIER.defaultBlockState() : chunk.getBlockState(owner);
 	}
 
+	static {
+		// 1.21.1 OctahedralGroup.rotate lazily populates its EnumMap without synchronization.
+		for (OctahedralGroup group : OctahedralGroup.values()) {
+			group.rotate(Direction.EAST);
+		}
+	}
+
 	/** The block rotation of the face motion between two faces, for shapes that turn about the block center. */
 	public static OctahedralGroup blockRotation(SeamLayout layout, int fromFace, int toFace) {
 		int[] m = layout.motion(fromFace, toFace);
 		for (OctahedralGroup group : OctahedralGroup.values()) {
-			Vector3i x = group.rotate(new Vector3i(1, 0, 0));
-			Vector3i y = group.rotate(new Vector3i(0, 1, 0));
-			Vector3i z = group.rotate(new Vector3i(0, 0, 1));
-			if (x.x == m[0] && x.y == m[3] && x.z == m[6] && y.x == m[1] && y.y == m[4] && y.z == m[7] && z.x == m[2] && z.y == m[5] && z.z == m[8]) {
+			var x = group.rotate(Direction.EAST).getNormal();
+			var y = group.rotate(Direction.UP).getNormal();
+			var z = group.rotate(Direction.SOUTH).getNormal();
+			if (x.getX() == m[0] && x.getY() == m[3] && x.getZ() == m[6]
+				&& y.getX() == m[1] && y.getY() == m[4] && y.getZ() == m[7]
+				&& z.getX() == m[2] && z.getY() == m[5] && z.getZ() == m[8]) {
 				return group;
 			}
 		}
 		throw new IllegalStateException("The face motion is not a block rotation");
+	}
+
+	/** Rotates a voxel shape about the block center (0.5, 0.5, 0.5) by {@code group}. */
+	public static net.minecraft.world.phys.shapes.VoxelShape rotateShape(net.minecraft.world.phys.shapes.VoxelShape shape, OctahedralGroup group) {
+		var x = group.rotate(Direction.EAST).getNormal();
+		var y = group.rotate(Direction.UP).getNormal();
+		var z = group.rotate(Direction.SOUTH).getNormal();
+		net.minecraft.world.phys.shapes.VoxelShape out = net.minecraft.world.phys.shapes.Shapes.empty();
+		for (AABB box : shape.toAabbs()) {
+			double cx = (box.minX + box.maxX) * 0.5 - 0.5;
+			double cy = (box.minY + box.maxY) * 0.5 - 0.5;
+			double cz = (box.minZ + box.maxZ) * 0.5 - 0.5;
+			double hx = (box.maxX - box.minX) * 0.5;
+			double hy = (box.maxY - box.minY) * 0.5;
+			double hz = (box.maxZ - box.minZ) * 0.5;
+			double rcx = 0.5 + x.getX() * cx + y.getX() * cy + z.getX() * cz;
+			double rcy = 0.5 + x.getY() * cx + y.getY() * cy + z.getY() * cz;
+			double rcz = 0.5 + x.getZ() * cx + y.getZ() * cy + z.getZ() * cz;
+			double rhx = Math.abs(x.getX()) * hx + Math.abs(y.getX()) * hy + Math.abs(z.getX()) * hz;
+			double rhy = Math.abs(x.getY()) * hx + Math.abs(y.getY()) * hy + Math.abs(z.getY()) * hz;
+			double rhz = Math.abs(x.getZ()) * hx + Math.abs(y.getZ()) * hy + Math.abs(z.getZ()) * hz;
+			out = net.minecraft.world.phys.shapes.Shapes.or(
+				out, net.minecraft.world.phys.shapes.Shapes.box(rcx - rhx, rcy - rhy, rcz - rhz, rcx + rhx, rcy + rhy, rcz + rhz)
+			);
+		}
+		return out;
 	}
 
 	/** The motion from the face region of the first position to that of the second, or null when they share a region or one is in none. */
@@ -234,8 +269,8 @@ public final class SeamInteraction {
 	}
 
 	public static Direction rotate(int[] m, Direction direction) {
-		Vec3 v = rotate(m, Vec3.atLowerCornerOf(direction.getUnitVec3i()));
-		return Direction.getApproximateNearest(v.x, v.y, v.z);
+		Vec3 v = rotate(m, Vec3.atLowerCornerOf(direction.getNormal()));
+		return Direction.getNearest(v.x, v.y, v.z);
 	}
 
 	/**

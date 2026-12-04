@@ -8,13 +8,8 @@ import dev.cubism.time.CubeTime;
 import dev.cubism.seam.SeamInteraction;
 import dev.cubism.cube.SeamLayout;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Holder;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.clock.ClockTimeMarker;
-import net.minecraft.world.clock.ServerClockManager;
-import net.minecraft.world.clock.WorldClock;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.Vec3;
@@ -39,26 +34,23 @@ public abstract class ServerLevelMixin {
 
 	@WrapMethod(method = "tickChunk")
 	private void cubism$tickChunkAtLocalTime(LevelChunk chunk, int tickSpeed, Operation<Void> original) {
-		CubeTime.at((ServerLevel) (Object) this, chunk.getPos().getMiddleBlockX(), chunk.getMaxY(), chunk.getPos().getMiddleBlockZ(), () -> original.call(chunk, tickSpeed));
+		CubeTime.at((ServerLevel) (Object) this, chunk.getPos().getMiddleBlockX(), chunk.getMaxBuildHeight(), chunk.getPos().getMiddleBlockZ(), () -> original.call(chunk, tickSpeed));
 	}
 
 	/** Sleepers wake at the dawn of their own face. With sleepers on more than one face, the first one decides. */
-	@WrapOperation(method = "tick", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/clock/ServerClockManager;moveToTimeMarker(Lnet/minecraft/core/Holder;Lnet/minecraft/resources/ResourceKey;)Lnet/minecraft/world/clock/ServerClockManager$MoveResult;"))
-	private ServerClockManager.MoveResult cubism$wakeAtLocalDawn(
-		ServerClockManager clocks, Holder<WorldClock> clock, ResourceKey<ClockTimeMarker> marker, Operation<ServerClockManager.MoveResult> original
-	) {
-		ServerLevel level = (ServerLevel) (Object) this;
-		SeamLayout layout = SeamLayout.of(level);
-		ServerPlayer sleeper = level.players().stream().filter(ServerPlayer::isSleeping).findFirst().orElse(null);
+	@WrapOperation(method = "tick", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerLevel;setDayTime(J)V"))
+	private void cubism$wakeAtLocalDawn(ServerLevel instance, long time, Operation<Void> original) {
+		SeamLayout layout = SeamLayout.of(instance);
+		ServerPlayer sleeper = instance.players().stream().filter(ServerPlayer::isSleeping).findFirst().orElse(null);
 		if (layout == null || sleeper == null) {
-			return original.call(clocks, clock, marker);
+			original.call(instance, time);
+			return;
 		}
-		int ticks = CubeTime.ticksToMorning(layout, clocks.getInstance(clock).totalTicks(), sleeper.position());
-		if (ticks == 0) {
-			return ServerClockManager.MoveResult.NOT_MOVED;
+		long current = instance.getDayTime();
+		int ticks = CubeTime.ticksToMorning(layout, current, sleeper.position());
+		if (ticks > 0) {
+			original.call(instance, current + ticks);
 		}
-		clocks.addTicks(clock, ticks);
-		return ServerClockManager.MoveResult.MOVED;
 	}
 
 	// Players see the crack of a block across a seam, so the distance check uses the player moved into the region of the block.
@@ -88,9 +80,9 @@ public abstract class ServerLevelMixin {
 		return BlockPos.containing(this.cubism$viewer(player, x, z));
 	}
 
-	@WrapOperation(method = "explode", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerPlayer;distanceToSqr(Lnet/minecraft/world/phys/Vec3;)D"))
-	private double cubism$explosionViewer(ServerPlayer player, Vec3 center, Operation<Double> original) {
-		return this.cubism$viewer(player, center.x, center.z).distanceToSqr(center);
+	@WrapOperation(method = "explode", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerPlayer;distanceToSqr(DDD)D"))
+	private double cubism$explosionViewer(ServerPlayer player, double x, double y, double z, Operation<Double> original) {
+		return this.cubism$viewer(player, x, z).distanceToSqr(x, y, z);
 	}
 
 	private Vec3 cubism$viewer(ServerPlayer player, BlockPos pos) {

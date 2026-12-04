@@ -2,18 +2,14 @@ package dev.cubism.loot;
 
 import com.mojang.serialization.MapCodec;
 import dev.cubism.CubismMod;
-import dev.cubism.mixin.loot.AbstractVillagerInvoker;
 import dev.cubism.worldgen.CubeSettings;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.Identifier;
-import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.item.trading.MerchantOffers;
-import net.minecraft.world.item.trading.TradeSet;
 import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
+import net.minecraft.world.level.storage.loot.predicates.LootItemConditionType;
 
 /**
  * The trades, gifts and drops that give a finite cube the items that its structures may not generate. The setting
@@ -25,24 +21,14 @@ public final class ExtraItemSources {
 		return CubeSettings.of(level.getServer().overworld().getChunkSource().getGenerator()).extraItemSources();
 	}
 
-	/** Adds the trade set {@code cubism:<path>} to the offers of a merchant, if the setting is on and the set exists. */
-	public static void addTradeSet(AbstractVillagerInvoker merchant, ServerLevel level, MerchantOffers offers, String path) {
-		if (!enabled(level)) {
-			return;
-		}
-		ResourceKey<TradeSet> key = ResourceKey.create(Registries.TRADE_SET, Identifier.fromNamespaceAndPath(CubismMod.MOD_ID, path));
-		if (level.registryAccess().lookupOrThrow(Registries.TRADE_SET).get(key).isPresent()) {
-			merchant.cubism$addOffersFromTradeSet(level, offers, key);
-		}
-	}
-
 	/** Loot tables use this as the condition {@code cubism:extra_item_sources}. */
 	public record Condition() implements LootItemCondition {
 		public static final MapCodec<Condition> CODEC = MapCodec.unit(new Condition());
+		public static final LootItemConditionType TYPE = new LootItemConditionType(CODEC);
 
 		@Override
-		public MapCodec<Condition> codec() {
-			return CODEC;
+		public LootItemConditionType getType() {
+			return TYPE;
 		}
 
 		@Override
@@ -52,7 +38,7 @@ public final class ExtraItemSources {
 	}
 
 	public static void register() {
-		Registry.register(BuiltInRegistries.LOOT_CONDITION_TYPE, Identifier.fromNamespaceAndPath(CubismMod.MOD_ID, "extra_item_sources"), Condition.CODEC);
+		Registry.register(BuiltInRegistries.LOOT_CONDITION_TYPE, ResourceLocation.fromNamespaceAndPath(CubismMod.MOD_ID, "extra_item_sources"), Condition.TYPE);
 	}
 
 	private ExtraItemSources() {

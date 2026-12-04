@@ -1,7 +1,7 @@
 package dev.cubism.gravity;
 
 import dev.cubism.CubismMod;
-import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
+import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
 import dev.cubism.cube.SeamLayout;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.Direction;
@@ -9,14 +9,14 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.tags.TagKey;
 import net.minecraft.util.Mth;
-import net.minecraft.util.Util;
+import net.minecraft.Util;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectCategory;
 import net.minecraft.world.effect.MobEffectInstance;
@@ -24,17 +24,17 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ArmorItem;
+import net.minecraft.world.item.ArmorMaterial;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.item.Rarity;
 import net.minecraft.world.item.SmithingTemplateItem;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.Potion;
-import net.minecraft.world.item.equipment.ArmorMaterial;
-import net.minecraft.world.item.equipment.ArmorType;
-import net.minecraft.world.item.equipment.EquipmentAssets;
+import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
@@ -55,20 +55,27 @@ public final class GravityLock {
 	);
 
 	// Diamond values with the knockback resistance of netherite.
-	private static final ArmorMaterial HEAVY = new ArmorMaterial(
-		33, Map.of(ArmorType.BOOTS, 3), 10, SoundEvents.ARMOR_EQUIP_NETHERITE, 2.0F, 0.1F,
-		TagKey.create(Registries.ITEM, id("repairs_heavy_boots")), ResourceKey.create(EquipmentAssets.ROOT_ID, id("heavy_boots"))
+	private static final Holder<ArmorMaterial> HEAVY = Registry.registerForHolder(
+		BuiltInRegistries.ARMOR_MATERIAL, id("heavy_boots"),
+		new ArmorMaterial(
+			Util.make(new EnumMap<>(ArmorItem.Type.class), map -> map.put(ArmorItem.Type.BOOTS, 3)),
+			10, SoundEvents.ARMOR_EQUIP_NETHERITE,
+			() -> Ingredient.of(TagKey.create(Registries.ITEM, id("repairs_heavy_boots"))),
+			List.of(new ArmorMaterial.Layer(id("heavy_boots"))),
+			2.0F, 0.1F
+		)
 	);
 	public static final Item HEAVY_BOOTS = Registry.register(
 		BuiltInRegistries.ITEM, id("heavy_boots"),
-		new Item(new Item.Properties().humanoidArmor(HEAVY, ArmorType.BOOTS).setId(ResourceKey.create(Registries.ITEM, id("heavy_boots"))))
+		new ArmorItem(HEAVY, ArmorItem.Type.BOOTS, new Item.Properties().durability(ArmorItem.Type.BOOTS.getDurability(33)))
 	);
 	public static final Item HEAVY_UPGRADE_TEMPLATE = Registry.register(
 		BuiltInRegistries.ITEM, id("heavy_upgrade_smithing_template"),
 		new SmithingTemplateItem(
-			templateText("applies_to"), templateText("ingredients"), templateText("base_slot_description"), templateText("additions_slot_description"),
-			List.of(Identifier.withDefaultNamespace("container/slot/boots")), List.of(Identifier.withDefaultNamespace("container/slot/ingot")),
-			new Item.Properties().rarity(Rarity.UNCOMMON).setId(ResourceKey.create(Registries.ITEM, id("heavy_upgrade_smithing_template")))
+			templateText("applies_to"), templateText("ingredients"), templateText("upgrade_description"),
+			templateText("base_slot_description"), templateText("additions_slot_description"),
+			List.of(ResourceLocation.withDefaultNamespace("item/empty_armor_slot_boots")),
+			List.of(ResourceLocation.withDefaultNamespace("item/empty_slot_ingot"))
 		)
 	);
 
@@ -77,8 +84,8 @@ public final class GravityLock {
 	private GravityLock() {}
 
 	public static void register() {
-		CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.COMBAT).register(output -> output.insertAfter(Items.TURTLE_HELMET, HEAVY_BOOTS));
-		CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.INGREDIENTS).register(output -> output.insertAfter(Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE, HEAVY_UPGRADE_TEMPLATE));
+		ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.COMBAT).register(output -> output.addAfter(Items.TURTLE_HELMET, HEAVY_BOOTS));
+		ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.INGREDIENTS).register(output -> output.addAfter(Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE, HEAVY_UPGRADE_TEMPLATE));
 	}
 
 	private static Component templateText(String part) {
@@ -86,8 +93,8 @@ public final class GravityLock {
 		return part.endsWith("slot_description") ? text : text.withStyle(ChatFormatting.BLUE);
 	}
 
-	private static Identifier id(String path) {
-		return Identifier.fromNamespaceAndPath(CubismMod.MOD_ID, path);
+	private static ResourceLocation id(String path) {
+		return ResourceLocation.fromNamespaceAndPath(CubismMod.MOD_ID, path);
 	}
 
 	/** True while the down of the entity stays with its face region. Elytra flight ignores the lock. */

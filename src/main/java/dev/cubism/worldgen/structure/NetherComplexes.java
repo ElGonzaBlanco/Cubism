@@ -12,8 +12,8 @@ import net.minecraft.world.level.levelgen.structure.BuiltinStructureSets;
 import net.minecraft.world.level.levelgen.structure.BuiltinStructures;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureSet;
-import net.minecraft.world.level.levelgen.structure.placement.AbstractSpreadingStructurePlacement;
 import net.minecraft.world.level.levelgen.structure.placement.ConcentricRingsStructurePlacement;
+import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -53,7 +53,7 @@ public final class NetherComplexes {
 				int salt = entry.structure().is(BuiltinStructures.FORTRESS) ? FORTRESS_SALT : BASTION_SALT;
 				// Count 0 keeps vanilla from searching for ring positions that are replaced anyway.
 				ConcentricRingsStructurePlacement placement = new ConcentricRingsStructurePlacement(
-					Vec3i.ZERO, AbstractSpreadingStructurePlacement.FrequencyReductionMethod.DEFAULT, 1.0F, salt, Optional.empty(), 0, 0, 0, HolderSet.empty()
+					Vec3i.ZERO, StructurePlacement.FrequencyReductionMethod.DEFAULT, 1.0F, salt, Optional.empty(), 0, 0, 0, HolderSet.empty()
 				);
 				result.add(Holder.direct(new StructureSet(entry.structure(), placement)));
 			}
@@ -89,7 +89,7 @@ public final class NetherComplexes {
 			for (int[] offset : BIOME_SAMPLES) {
 				int x = chunk.getMinBlockX() + offset[0];
 				int z = chunk.getMinBlockZ() + offset[1];
-				if (!structure.value().biomes().contains(biomes.getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(BIOME_Y), QuartPos.fromBlock(z)))) {
+				if (!structure.value().biomes().contains(biomes.getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(BIOME_Y), QuartPos.fromBlock(z), null))) {
 					return false;
 				}
 			}
@@ -131,7 +131,7 @@ public final class NetherComplexes {
 		for (int dx = min; dx <= max; dx++) {
 			for (int z = min; z <= max; z++) {
 				ChunkPos chunk = new ChunkPos(faceChunk + dx, z);
-				long distance = (long) (chunk.x() - start.x()) * (chunk.x() - start.x()) + (long) (z - start.z()) * (z - start.z());
+				long distance = (long) (chunk.x - start.x) * (chunk.x - start.x) + (long) (z - start.z) * (z - start.z);
 				if (distance < bestDistance && valid.test(chunk)) {
 					best = chunk;
 					bestDistance = distance;

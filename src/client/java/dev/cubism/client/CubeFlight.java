@@ -1,6 +1,5 @@
 package dev.cubism.client;
 
-import dev.cubism.client.compat.BarrelRoll;
 import dev.cubism.cube.SeamLayout;
 import dev.cubism.debug.LoadTrace;
 import dev.cubism.gravity.GravityEntityAccess;
@@ -208,13 +207,6 @@ public final class CubeFlight {
 		if (inFrame || face < 0) {
 			return;
 		}
-		if (BarrelRoll.rolling(player)) {
-			// The roll of the mod holds the screen up. When it stops, the screen up starts again from the yaw.
-			screenUpState = ScreenUp.NONE;
-			glideRoll = 0.0F;
-			glideRollO = 0.0F;
-			return;
-		}
 		boolean tiltEnds = screenUpState == ScreenUp.TILTED && isIdentity(view);
 		// A world that was just joined or a teleport keeps no screen up from before: it would stay in the frame of the old
 		// place, tilted wrong, until the look changed.
@@ -412,7 +404,7 @@ public final class CubeFlight {
 			return;
 		}
 		Quaternionf view = viewFrame(player, 1.0F);
-		if (!isIdentity(view) || BarrelRoll.rolling(player) || player.hasEffect(GravityLock.STEADFAST)) {
+		if (!isIdentity(view) || player.hasEffect(GravityLock.STEADFAST)) {
 			lookTicksLeft = 20;
 		} else if (lookTicksLeft > 0) {
 			lookTicksLeft--;
@@ -433,7 +425,7 @@ public final class CubeFlight {
 			float[] angles = anglesIn(view, player.getYRot(), player.getXRot());
 			Vec3 delta = player.getDeltaMovement();
 			lookLog.println(String.format(Locale.ROOT, "t=%d face=%d pos=%.2f %.2f %.2f yaw=%.1f pitch=%.1f roll=%.1f airYaw=%.1f airPitch=%.1f moveYaw=%.1f tilt=%.1f vel=%.3f %.3f %.3f move=%s ground=%b viewY=%.2f lag=%.2f %.2f %.2f groundY=%.2f lock=%s fly=%b glide=%b sneak=%b",
-				player.tickCount, face, player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot(), BarrelRoll.roll(player), angles[0], angles[1], moveYaw(player),
+				player.tickCount, face, player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot(), 0.0F, angles[0], angles[1], moveYaw(player),
 				Math.toDegrees(view.angle()), delta.x, delta.y, delta.z, player.input.getMoveVector(), player.onGround(), player.getY() + viewOffset.y, viewOffset.x, viewOffset.y, viewOffset.z, groundY,
 				player.hasEffect(GravityLock.STEADFAST) ? player.getEffect(GravityLock.STEADFAST).getAmplifier() : "none",
 				player.getAbilities().flying, player.isFallFlying(), player.isShiftKeyDown()));
@@ -455,8 +447,8 @@ public final class CubeFlight {
 		// The server crosses a vehicle that the player does not steer, so no client crossing starts the tick lines.
 		Entity vehicle = player.getVehicle();
 		if (vehicle != null) {
-			LoadTrace.event(line + String.format(Locale.ROOT, " vehicle=%d %.3f %.3f %.3f rot=%.1f %.1f interpolating=%b",
-				vehicle.getId(), vehicle.getX(), vehicle.getY(), vehicle.getZ(), vehicle.getYRot(), vehicle.getXRot(), vehicle.isInterpolating()));
+			LoadTrace.event(line + String.format(Locale.ROOT, " vehicle=%d %.3f %.3f %.3f rot=%.1f %.1f",
+				vehicle.getId(), vehicle.getX(), vehicle.getY(), vehicle.getZ(), vehicle.getYRot(), vehicle.getXRot()));
 			return;
 		}
 		if (traceTicksLeft > 0) {
@@ -586,7 +578,7 @@ public final class CubeFlight {
 	public static Quaternionf viewFrame(Entity entity, float partialTicks) {
 		SeamLayout layout = SeamLayout.of(entity.level());
 		// Under Steadfast the pull stays straight down in the face frame, so the view does too.
-		if (layout == null || entity instanceof LocalPlayer && BarrelRoll.rolling(entity)) {
+		if (layout == null) {
 			return new Quaternionf();
 		}
 		return withLock(layout, entity, partialTicks, () -> freeViewFrame(layout, entity, partialTicks));
@@ -896,7 +888,7 @@ public final class CubeFlight {
 		// roll and the light of entities and the held item that turns with it, then eased it out.
 		screenUpO.set(turnLook(m, screenUpO));
 		syncedLook.set(look(player.getYRot(), player.getXRot()));
-		((TurnableAvatarState) player.avatarState()).cubism$turn(m, player.getBbHeight() / 2.0);
+		((TurnableAvatarState) player).cubism$turn(m, player.getBbHeight() / 2.0);
 		if (LoadTrace.active()) {
 			RECENT_TICKS.forEach(LoadTrace::event);
 			RECENT_TICKS.clear();

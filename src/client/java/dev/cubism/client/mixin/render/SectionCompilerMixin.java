@@ -4,7 +4,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dev.cubism.client.SeamClient;
 import dev.cubism.cube.SeamLayout;
-import net.minecraft.client.renderer.chunk.RenderSectionRegion;
+import net.minecraft.client.renderer.chunk.RenderChunkRegion;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Blocks;
@@ -22,10 +22,10 @@ public abstract class SectionCompilerMixin {
 		method = "compile",
 		at = @At(
 			value = "INVOKE",
-			target = "Lnet/minecraft/client/renderer/chunk/RenderSectionRegion;getBlockState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;"
+			target = "Lnet/minecraft/client/renderer/chunk/RenderChunkRegion;getBlockState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;"
 		)
 	)
-	private BlockState cubism$skipOutsideWedge(RenderSectionRegion region, BlockPos pos, Operation<BlockState> original) {
+	private BlockState cubism$skipOutsideWedge(RenderChunkRegion region, BlockPos pos, Operation<BlockState> original) {
 		SeamLayout layout = SeamClient.layout;
 		if (layout != null && !layout.insideWedge(pos.getX(), pos.getY(), pos.getZ())) {
 			return Blocks.AIR.defaultBlockState();

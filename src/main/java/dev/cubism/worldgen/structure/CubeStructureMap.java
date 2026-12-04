@@ -100,7 +100,7 @@ public final class CubeStructureMap {
 		CubeBiomeMap.Sampler sampler, CubeSettings cube, HolderLookup<StructureSet> sets, MultiNoiseBiomeSource biomes,
 		List<Holder<StructureSet>> open, @Nullable StructureVerifier verifier, Hit hit
 	) {
-		ChunkGeneratorStructureState state = ChunkGeneratorStructureState.createForNormal(sampler.randomState(), sampler.seed(), ChunkPos.ZERO, biomes, sets);
+		ChunkGeneratorStructureState state = ChunkGeneratorStructureState.createForNormal(sampler.randomState(), sampler.seed(), biomes, sets);
 		SeamLayout layout = new SeamLayout(cube.diameterChunks());
 		StructureMargins.register(state, layout);
 		SeamLayout.withActive(layout, () -> {
@@ -139,7 +139,7 @@ public final class CubeStructureMap {
 						// A structure of a cave biome, such as an ancient city, has no surface biome that fits it. Only the cave
 						// biomes count: the ground under most spots has the same plain biome as the surface, which would let
 						// every structure of that biome pass where the surface biome does not fit.
-						if ((fits(set, List.of(here)) || fits(set, caveOnly(sampler.caveBiomesBelow(cube3, SeamLayout.FACES[face].getUnitVec3i()))))
+						if ((fits(set, List.of(here)) || fits(set, caveOnly(sampler.caveBiomesBelow(cube3, SeamLayout.FACES[face].getNormal()))))
 							&& (verifier == null || verifier.generates(set, chunkX, chunkZ)) && hit.accept(set, cube3)) {
 							remaining.remove(set);
 						}

@@ -8,8 +8,8 @@ import dev.cubism.cube.SeamLayout;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.ServerExplosion;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -28,35 +28,52 @@ import java.util.Map;
  * into the region of the explosion, and the push turns back into the region of each entity. Blocks across the seam
  * break through the server reads and writes of {@link LevelMixin}.
  */
-@Mixin(ServerExplosion.class)
+@Mixin(Explosion.class)
 public abstract class ServerExplosionMixin {
-	@Shadow @Final private ServerLevel level;
-	@Shadow @Final private Vec3 center;
+	@Shadow @Final private Level level;
+	@Shadow @Final private double x;
+	@Shadow @Final private double y;
+	@Shadow @Final private double z;
 	@Shadow @Final private @Nullable Entity source;
 
 	@WrapOperation(
-		method = "hurtEntities",
-		at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerLevel;getEntities(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;)Ljava/util/List;")
+		method = "explode",
+		at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;getEntities(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;)Ljava/util/List;")
 	)
-	private List<Entity> cubism$entitiesAcrossSeams(ServerLevel level, @Nullable Entity except, AABB box, Operation<List<Entity>> original) {
+	private List<Entity> cubism$entitiesAcrossSeams(Level level, @Nullable Entity except, AABB box, Operation<List<Entity>> original) {
 		SeamLayout layout = SeamLayout.of(level);
 		return layout == null ? original.call(level, except, box)
-			: SeamInteraction.acrossSeams(layout, this.center.x, this.center.z, box, area -> original.call(level, except, area));
+			: SeamInteraction.acrossSeams(layout, this.x, this.z, box, area -> original.call(level, except, area));
 	}
 
-	@ModifyExpressionValue(
-		method = "hurtEntities",
-		at = {
-			@At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;position()Lnet/minecraft/world/phys/Vec3;"),
-			@At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;getEyePosition()Lnet/minecraft/world/phys/Vec3;")
-		}
-	)
-	private Vec3 cubism$originInExplosionRegion(Vec3 origin) {
+	@WrapOperation(method = "explode", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;distanceToSqr(Lnet/minecraft/world/phys/Vec3;)D"))
+	private double cubism$distanceInEntityRegion(Entity entity, Vec3 center, Operation<Double> original) {
 		SeamLayout layout = SeamLayout.of(this.level);
-		return layout == null ? origin : SeamInteraction.intoRegionOf(layout, origin, this.center.x, this.center.z);
+		return original.call(entity, layout == null ? center : SeamInteraction.intoRegionOf(layout, center, entity.getX(), entity.getZ()));
 	}
 
-	@WrapOperation(method = "hurtEntities", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/ServerExplosion;getSeenPercent(Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/entity/Entity;)F"))
+	@WrapOperation(method = "explode", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;getX()D"))
+	private double cubism$originXInExplosionRegion(Entity entity, Operation<Double> original) {
+		SeamLayout layout = SeamLayout.of(this.level);
+		double x = original.call(entity);
+		return layout == null ? x : SeamInteraction.intoRegionOf(layout, new Vec3(x, entity.getY(), entity.getZ()), this.x, this.z).x;
+	}
+
+	@WrapOperation(method = "explode", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;getEyeY()D"))
+	private double cubism$originYInExplosionRegion(Entity entity, Operation<Double> original) {
+		SeamLayout layout = SeamLayout.of(this.level);
+		double eyeY = original.call(entity);
+		return layout == null ? eyeY : SeamInteraction.intoRegionOf(layout, new Vec3(entity.getX(), eyeY, entity.getZ()), this.x, this.z).y;
+	}
+
+	@WrapOperation(method = "explode", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;getZ()D"))
+	private double cubism$originZInExplosionRegion(Entity entity, Operation<Double> original) {
+		SeamLayout layout = SeamLayout.of(this.level);
+		double z = original.call(entity);
+		return layout == null ? z : SeamInteraction.intoRegionOf(layout, new Vec3(entity.getX(), entity.getY(), z), this.x, this.z).z;
+	}
+
+	@WrapOperation(method = "explode", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Explosion;getSeenPercent(Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/entity/Entity;)F"))
 	private float cubism$exposureInEntityRegion(Vec3 center, Entity entity, Operation<Float> original) {
 		SeamLayout layout = SeamLayout.of(this.level);
 		return original.call(layout == null ? center : SeamInteraction.intoRegionOf(layout, center, entity.getX(), entity.getZ()), entity);
@@ -69,12 +86,13 @@ public abstract class ServerExplosionMixin {
 		return layout == null ? original.call(level, context) : SeamInteraction.clip(level, layout, context);
 	}
 
-	@WrapOperation(method = "hurtEntities", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;pushFromExplosion(Lnet/minecraft/world/phys/Vec3;)V"))
-	private void cubism$pushInEntityRegion(Entity entity, Vec3 knockback, Operation<Void> original) {
-		original.call(entity, this.cubism$turnInto(entity, knockback));
+	@WrapOperation(method = "explode", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;setDeltaMovement(Lnet/minecraft/world/phys/Vec3;)V"))
+	private void cubism$pushInEntityRegion(Entity entity, Vec3 newMovement, Operation<Void> original) {
+		Vec3 delta = newMovement.subtract(entity.getDeltaMovement());
+		original.call(entity, entity.getDeltaMovement().add(this.cubism$turnInto(entity, delta)));
 	}
 
-	@WrapOperation(method = "hurtEntities", at = @At(value = "INVOKE", target = "Ljava/util/Map;put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"))
+	@WrapOperation(method = "explode", at = @At(value = "INVOKE", target = "Ljava/util/Map;put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"))
 	private Object cubism$playerKnockbackInPlayerRegion(Map<Object, Object> hitPlayers, Object player, Object knockback, Operation<Object> original) {
 		return original.call(hitPlayers, player, this.cubism$turnInto((Entity) player, (Vec3) knockback));
 	}
@@ -82,6 +100,6 @@ public abstract class ServerExplosionMixin {
 	@Unique
 	private Vec3 cubism$turnInto(Entity entity, Vec3 direction) {
 		SeamLayout layout = SeamLayout.of(this.level);
-		return layout == null ? direction : SeamInteraction.turnIntoRegionOf(layout, direction, this.center.x, this.center.z, entity.getX(), entity.getZ());
+		return layout == null ? direction : SeamInteraction.turnIntoRegionOf(layout, direction, this.x, this.z, entity.getX(), entity.getZ());
 	}
 }

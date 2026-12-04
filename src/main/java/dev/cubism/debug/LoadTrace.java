@@ -7,7 +7,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.util.Util;
+import net.minecraft.Util;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -280,9 +280,9 @@ public final class LoadTrace {
 				int[] seam = new int[2];
 				Long2ObjectLinkedOpenHashMap<ChunkHolder> visible = chunkMap.cubism$visibleChunkMap();
 				view.forEach(pos -> {
-					int[] tally = view.seamChunks().contains(pos.pack()) ? seam : base;
+					int[] tally = view.seamChunks().contains(pos.toLong()) ? seam : base;
 					tally[0]++;
-					ChunkHolder holder = visible.get(pos.pack());
+					ChunkHolder holder = visible.get(pos.toLong());
 					if (holder != null && holder.getLatestStatus() == ChunkStatus.FULL) {
 						tally[1]++;
 					}

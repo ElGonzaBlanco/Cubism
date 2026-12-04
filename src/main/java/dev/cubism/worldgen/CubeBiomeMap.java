@@ -9,8 +9,8 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.levelgen.NoiseRouter;
 import net.minecraft.world.level.levelgen.RandomState;
-import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
 import net.minecraft.world.level.levelgen.synth.NormalNoise;
 import org.jspecify.annotations.Nullable;
 
@@ -64,7 +64,7 @@ public final class CubeBiomeMap {
 		private final int edgeRounding;
 
 		public Sampler(
-			HolderGetter<NormalNoise> noises, NoiseGeneratorSettings settings, MultiNoiseBiomeSource biomes, CubeSettings cube, long seed
+			HolderGetter<NormalNoise.NoiseParameters> noises, NoiseGeneratorSettings settings, MultiNoiseBiomeSource biomes, CubeSettings cube, long seed
 		) {
 			this.biomes = biomes;
 			this.seed = seed;
@@ -72,15 +72,18 @@ public final class CubeBiomeMap {
 			this.centerY = CubePlanetMath.getCenterY(cube.diameterChunks());
 			this.innerBedrockRadius = CubePlanetMath.getInnerBedrockRadius(cube.diameterChunks());
 			this.edgeRounding = cube.edgeRounding();
-			RandomState state = RandomState.create(
-				noises, seed, settings.useLegacyRandomSource(), settings.defaultBlock(), settings.seaLevel(),
-				CubeDensityFunctions.rewriteRouter(
-					CubeDensityFunctions.withClimateShift(settings.noiseRouter(), cube.temperature(), cube.humidity()),
-					this.centerY, this.radius, CubePlanetMath.TOP_SURFACE_Y, this.innerBedrockRadius, this.edgeRounding
-				)
+			NoiseRouter rewritten = CubeDensityFunctions.rewriteRouter(
+				CubeDensityFunctions.withClimateShift(settings.noiseRouter(), cube.temperature(), cube.humidity()),
+				this.centerY, this.radius, CubePlanetMath.TOP_SURFACE_Y, this.innerBedrockRadius, this.edgeRounding
 			);
+			NoiseGeneratorSettings cubeSettings = new NoiseGeneratorSettings(
+				settings.noiseSettings(), settings.defaultBlock(), settings.defaultFluid(), rewritten,
+				settings.surfaceRule(), settings.spawnTarget(), settings.seaLevel(),
+				settings.disableMobGeneration(), settings.aquifersEnabled(), settings.oreVeinsEnabled(), settings.useLegacyRandomSource()
+			);
+			RandomState state = RandomState.create(cubeSettings, noises, seed);
 			this.randomState = state;
-			this.climate = state.createClimateSampler(SamplerContext.EMPTY_UNCACHED);
+			this.climate = state.sampler();
 		}
 
 		public RandomState randomState() {
@@ -115,7 +118,7 @@ public final class CubeBiomeMap {
 				if (stop.getAsBoolean()) {
 					return null;
 				}
-				Vec3i n = SeamLayout.FACES[face].getUnitVec3i();
+				Vec3i n = SeamLayout.FACES[face].getNormal();
 				Vec3i[] axes = axes(face);
 				for (int s = 0; s < cells; s++) {
 					double u = -this.radius + (s + 0.5) * step;
@@ -162,13 +165,14 @@ public final class CubeBiomeMap {
 
 		private Holder<Biome> surfaceBiome(int[] p) {
 			Climate.Sampler c = this.climate;
+			var ctx = new net.minecraft.world.level.levelgen.DensityFunction.SinglePointContext(p[0], p[1], p[2]);
 			return this.biomes.getNoiseBiome(Climate.target(
-				c.temperature().sampleValue(p[0], p[1], p[2]),
-				c.humidity().sampleValue(p[0], p[1], p[2]),
-				c.continentalness().sampleValue(p[0], p[1], p[2]),
-				c.erosion().sampleValue(p[0], p[1], p[2]),
+				(float) c.temperature().compute(ctx),
+				(float) c.humidity().compute(ctx),
+				(float) c.continentalness().compute(ctx),
+				(float) c.erosion().compute(ctx),
 				0.0F,
-				c.weirdness().sampleValue(p[0], p[1], p[2])
+				(float) c.weirdness().compute(ctx)
 			));
 		}
 

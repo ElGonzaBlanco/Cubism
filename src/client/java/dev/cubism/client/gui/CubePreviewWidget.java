@@ -1,30 +1,24 @@
 package dev.cubism.client.gui;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import dev.cubism.worldgen.CubeBiomeMap;
 import dev.cubism.cube.SeamLayout;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
-import net.minecraft.client.gui.navigation.ScreenRectangle;
-import net.minecraft.client.gui.render.TextureSetup;
-import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.renderer.RenderPipelines;
-import net.minecraft.client.renderer.state.gui.GuiElementRenderState;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.sounds.SoundManager;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Vec3i;
 import net.minecraft.network.chat.Component;
-import net.minecraft.util.ARGB;
+import net.minecraft.util.FastColor;
 import net.minecraft.util.Mth;
-import net.minecraft.util.Util;
+import net.minecraft.Util;
 import net.minecraft.world.level.biome.Biome;
 import org.joml.Matrix3f;
-import org.joml.Matrix3x2f;
-import org.joml.Matrix3x2fc;
+import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.jspecify.annotations.Nullable;
@@ -162,13 +156,13 @@ final class CubePreviewWidget extends AbstractWidget {
 	}
 
 	@Override
-	protected void extractWidgetRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
+	protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float a) {
 		long now = Util.getMillis();
 		this.advance(now, this.lastFrame == 0L ? 0L : Math.min(now - this.lastFrame, 100L));
 		this.lastFrame = now;
 		CubeBiomeMap map = this.map;
 		if (map == null) {
-			graphics.centeredText(Minecraft.getInstance().font, this.placeholder, this.getX() + this.width / 2, this.getY() + this.height / 2 - 4, -1);
+			graphics.drawCenteredString(Minecraft.getInstance().font, this.placeholder, this.getX() + this.width / 2, this.getY() + this.height / 2 - 4, -1);
 			return;
 		}
 		Matrix3f view = new Matrix3f().set(this.orientation);
@@ -181,7 +175,7 @@ final class CubePreviewWidget extends AbstractWidget {
 		Holder<Biome> hovered = null;
 		for (int face = 0; face < SeamLayout.FACES.length; face++) {
 			Holder<Biome>[] cells = map.surface[face];
-			Vector3f normal = view.transform(vector(SeamLayout.FACES[face].getUnitVec3i()));
+			Vector3f normal = view.transform(vector(SeamLayout.FACES[face].getNormal()));
 			// The face plane lies at a distance of 1 from the center.
 			if (cells[0] == null || normal.z * EYE_DISTANCE <= 1.0F) {
 				continue;
@@ -194,7 +188,7 @@ final class CubePreviewWidget extends AbstractWidget {
 					if (t == side || cells[s * side + t] != cells[s * side + start]) {
 						addQuad(quads, count, grid, side, s, start, t);
 						Holder<Biome> biome = cells[s * side + start];
-						colors[count++] = ARGB.scaleRGB(BiomeColors.color(biome), highlighted == null || biome == highlighted ? shade : shade * DIMMED);
+						colors[count++] = scaleRGB(BiomeColors.color(biome), highlighted == null || biome == highlighted ? shade : shade * DIMMED);
 						start = t;
 					}
 				}
@@ -206,11 +200,16 @@ final class CubePreviewWidget extends AbstractWidget {
 				}
 			}
 		}
-		ScreenRectangle area = new ScreenRectangle(this.getX(), this.getY(), this.width, this.height);
-		ScreenRectangle scissor = graphics.scissorStack.peek();
-		graphics.guiRenderState.addGuiElement(new QuadsRenderState(
-			new Matrix3x2f(graphics.pose()), quads, colors, count, scissor, scissor != null ? scissor.intersection(area) : area
-		));
+		graphics.enableScissor(this.getX(), this.getY(), this.getX() + this.width, this.getY() + this.height);
+		VertexConsumer vc = graphics.bufferSource().getBuffer(RenderType.gui());
+		Matrix4f pose = graphics.pose().last().pose();
+		for (int q = 0; q < count; q++) {
+			for (int i = 0; i < 4; i++) {
+				vc.addVertex(pose, quads[q * 8 + 2 * i], quads[q * 8 + 2 * i + 1], 0.0F).setColor(colors[q]);
+			}
+		}
+		graphics.flush();
+		graphics.disableScissor();
 		this.extractPins(graphics, view);
 		if (this.showDirections) {
 			this.extractDirectionMarkers(graphics, view);
@@ -221,14 +220,22 @@ final class CubePreviewWidget extends AbstractWidget {
 			int y = this.getY() + this.height / 2;
 			int half = font.width(this.placeholder) / 2 + 4;
 			graphics.fill(x - half, y - 7, x + half, y + 7, 0xA0000000);
-			graphics.centeredText(font, this.placeholder, x, y - 4, -1);
+			graphics.drawCenteredString(font, this.placeholder, x, y - 4, -1);
 		}
-		if (hovered != null) {
-			graphics.setTooltipForNextFrame(BiomeColors.name(hovered), mouseX, mouseY);
+		if (hovered != null && Minecraft.getInstance().screen != null) {
+			Minecraft.getInstance().screen.setTooltipForNextRenderPass(BiomeColors.name(hovered));
 		}
 	}
 
-	private void extractPins(GuiGraphicsExtractor graphics, Matrix3f view) {
+	private static int scaleRGB(int color, float factor) {
+		int a = FastColor.ARGB32.alpha(color);
+		int r = Mth.clamp(Math.round(FastColor.ARGB32.red(color) * factor), 0, 255);
+		int g = Mth.clamp(Math.round(FastColor.ARGB32.green(color) * factor), 0, 255);
+		int b = Mth.clamp(Math.round(FastColor.ARGB32.blue(color) * factor), 0, 255);
+		return FastColor.ARGB32.color(a, r, g, b);
+	}
+
+	private void extractPins(GuiGraphics graphics, Matrix3f view) {
 		float scale = this.scale();
 		float cx = this.getX() + this.width / 2.0F;
 		float cy = this.getY() + this.height / 2.0F;
@@ -253,7 +260,7 @@ final class CubePreviewWidget extends AbstractWidget {
 	 * The labels UP, WEST and NORTH, each floating over the middle of its face so that it covers no biome. A label is
 	 * dim while its face turns away from the viewer.
 	 */
-	private void extractDirectionMarkers(GuiGraphicsExtractor graphics, Matrix3f view) {
+	private void extractDirectionMarkers(GuiGraphics graphics, Matrix3f view) {
 		float scale = this.scale();
 		float cx = this.getX() + this.width / 2.0F;
 		float cy = this.getY() + this.height / 2.0F;
@@ -266,7 +273,7 @@ final class CubePreviewWidget extends AbstractWidget {
 			int half = font.width(DIRECTION_LABELS[i]) / 2;
 			int x = Mth.clamp(Math.round(cx + p.x * k), this.getX() + half + 2, this.getX() + this.width - half - 2);
 			int y = Mth.clamp(Math.round(cy - p.y * k) - 4, this.getY() + 2, this.getY() + this.height - 10);
-			graphics.centeredText(font, DIRECTION_LABELS[i], x, y, color);
+			graphics.drawCenteredString(font, DIRECTION_LABELS[i], x, y, color);
 		}
 	}
 
@@ -325,7 +332,7 @@ final class CubePreviewWidget extends AbstractWidget {
 		Vec3i[] axes = CubeBiomeMap.axes(face);
 		Vector3f a = view.transform(vector(axes[0]));
 		Vector3f b = view.transform(vector(axes[1]));
-		Vector3f origin = view.transform(vector(SeamLayout.FACES[face].getUnitVec3i())).sub(a).sub(b);
+		Vector3f origin = view.transform(vector(SeamLayout.FACES[face].getNormal())).sub(a).sub(b);
 		float step = 2.0F / side;
 		float scale = this.scale();
 		float cx = this.getX() + this.width / 2.0F;
@@ -413,8 +420,8 @@ final class CubePreviewWidget extends AbstractWidget {
 	}
 
 	@Override
-	public void onClick(MouseButtonEvent event, boolean doubleClick) {
-		this.rolling = !this.overCube(event.x(), event.y());
+	public void onClick(double mouseX, double mouseY) {
+		this.rolling = !this.overCube(mouseX, mouseY);
 		this.spin.zero();
 		this.dragging = true;
 		this.lastDragMove = Util.getMillis();
@@ -426,13 +433,13 @@ final class CubePreviewWidget extends AbstractWidget {
 	 * speed. The mode stays for the whole drag, so that no distance of the mouse ends the turn.
 	 */
 	@Override
-	protected void onDrag(MouseButtonEvent event, double dx, double dy) {
+	protected void onDrag(double mouseX, double mouseY, double dx, double dy) {
 		long now = Util.getMillis();
 		Vector3f turn;
 		if (this.rolling) {
 			float radius = Math.min(this.width, this.height) / 2.0F;
-			float x1 = (float) (event.x() - (this.getX() + this.width / 2.0)) / radius;
-			float y1 = -(float) (event.y() - (this.getY() + this.height / 2.0)) / radius;
+			float x1 = (float) (mouseX - (this.getX() + this.width / 2.0)) / radius;
+			float y1 = -(float) (mouseY - (this.getY() + this.height / 2.0)) / radius;
 			float x0 = x1 - (float) dx / radius;
 			float y0 = y1 + (float) dy / radius;
 			turn = new Vector3f(0.0F, 0.0F, (float) Math.atan2(x0 * y1 - y0 * x1, x0 * x1 + y0 * y1));
@@ -453,7 +460,7 @@ final class CubePreviewWidget extends AbstractWidget {
 	}
 
 	@Override
-	public void onRelease(MouseButtonEvent event) {
+	public void onRelease(double mouseX, double mouseY) {
 		long now = Util.getMillis();
 		this.dragging = false;
 		this.lastActive = now;
@@ -472,29 +479,5 @@ final class CubePreviewWidget extends AbstractWidget {
 	@Override
 	protected void updateWidgetNarration(NarrationElementOutput output) {
 		this.defaultButtonNarrationText(output);
-	}
-
-	/** Flat colored quads with free corners. The rectangles of the GUI take an affine pose, which has no perspective. */
-	private record QuadsRenderState(
-		Matrix3x2fc pose, float[] quads, int[] colors, int count, @Nullable ScreenRectangle scissorArea, @Nullable ScreenRectangle bounds
-	) implements GuiElementRenderState {
-		@Override
-		public void buildVertices(VertexConsumer vertexConsumer) {
-			for (int q = 0; q < this.count; q++) {
-				for (int i = 0; i < 4; i++) {
-					vertexConsumer.addVertexWith2DPose(this.pose, this.quads[q * 8 + 2 * i], this.quads[q * 8 + 2 * i + 1]).setColor(this.colors[q]);
-				}
-			}
-		}
-
-		@Override
-		public RenderPipeline pipeline() {
-			return RenderPipelines.GUI;
-		}
-
-		@Override
-		public TextureSetup textureSetup() {
-			return TextureSetup.noTexture();
-		}
 	}
 }
