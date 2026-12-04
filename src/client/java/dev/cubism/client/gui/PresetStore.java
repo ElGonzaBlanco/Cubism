@@ -6,7 +6,7 @@ import com.google.gson.JsonParser;
 import com.mojang.logging.LogUtils;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.JsonOps;
-import net.fabricmc.loader.api.FabricLoader;
+import net.neoforged.fml.loading.FMLPaths;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 
@@ -23,7 +23,7 @@ import java.util.List;
  */
 final class PresetStore {
 	private static final Logger LOGGER = LogUtils.getLogger();
-	private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("cubism-presets.json");
+	private static final Path FILE = FMLPaths.CONFIGDIR.get().resolve("cubism-presets.json");
 	private static final Codec<List<CustomizeCubismScreen.Preset>> LIST_CODEC = CustomizeCubismScreen.Preset.CODEC.listOf();
 
 	private PresetStore() {

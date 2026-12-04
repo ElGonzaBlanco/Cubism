@@ -1,15 +1,9 @@
 package dev.cubism.network;
 
 import dev.cubism.CubismMod;
+import dev.cubism.cube.SeamLayout;
 import dev.cubism.worldgen.CubeSettings;
 import dev.cubism.worldgen.PlanetMap;
-import dev.cubism.cube.SeamLayout;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
-import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -18,17 +12,32 @@ import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.piston.PistonMovingBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.LevelTickEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 public final class CubeNetworking {
+	public static Consumer<SeamPayload> seamHandler = p -> {};
+	public static Consumer<MovingBlockPayload> movingBlockHandler = p -> {};
+	public static Consumer<PlanetPayload> planetHandler = p -> {};
+
 	private CubeNetworking() {}
 
 	/**
@@ -105,37 +114,43 @@ public final class CubeNetworking {
 		)));
 	}
 
-	public static void register() {
-		PayloadTypeRegistry.playS2C().register(SeamPayload.TYPE, SeamPayload.CODEC);
-		PayloadTypeRegistry.playS2C().register(MovingBlockPayload.TYPE, MovingBlockPayload.CODEC);
-		PayloadTypeRegistry.playS2C().register(PlanetPayload.TYPE, PlanetPayload.CODEC);
-		ServerLifecycleEvents.SERVER_STOPPED.register(server -> PlanetMap.clear());
+	public static void register(IEventBus modEventBus) {
+		modEventBus.addListener((RegisterPayloadHandlersEvent event) -> {
+			PayloadRegistrar registrar = event.registrar("1");
+			registrar.playToClient(SeamPayload.TYPE, SeamPayload.CODEC, (payload, context) -> seamHandler.accept(payload));
+			registrar.playToClient(MovingBlockPayload.TYPE, MovingBlockPayload.CODEC, (payload, context) -> movingBlockHandler.accept(payload));
+			registrar.playToClient(PlanetPayload.TYPE, PlanetPayload.CODEC, (payload, context) -> planetHandler.accept(payload));
+		});
 
-		ServerTickEvents.END_WORLD_TICK.register(level -> {
-			if (PENDING_MOVING_BLOCKS.isEmpty()) {
+		NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> PlanetMap.clear());
+
+		NeoForge.EVENT_BUS.addListener((LevelTickEvent.Post event) -> {
+			if (!(event.getLevel() instanceof ServerLevel level) || PENDING_MOVING_BLOCKS.isEmpty()) {
 				return;
 			}
 			PENDING_MOVING_BLOCKS.removeIf(pending -> {
 				if (pending.level() != level) {
 					return false;
 				}
-				for (ServerPlayer player : PlayerLookup.tracking(level, pending.payload().pos())) {
-					ServerPlayNetworking.send(player, pending.payload());
-				}
+				PacketDistributor.sendToPlayersTrackingChunk(level, new ChunkPos(pending.payload().pos()), pending.payload());
 				return true;
 			});
 		});
 
-		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+		NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedInEvent event) -> {
+			if (!(event.getEntity() instanceof ServerPlayer player)) {
+				return;
+			}
+			MinecraftServer server = player.server;
 			if (SeamLayout.of(server.overworld()) != null) {
 				CubeSettings settings = CubeSettings.of(server.overworld().getChunkSource().getGenerator());
 				int[] depths = settings.layerDepths();
 				ServerLevel nether = server.getLevel(Level.NETHER);
-				sender.sendPacket(new SeamPayload(settings.diameterChunks(), settings.edgeRounding(), depths[0], depths[1], nether != null && SeamLayout.of(nether) != null));
+				PacketDistributor.sendToPlayer(player, new SeamPayload(settings.diameterChunks(), settings.edgeRounding(), depths[0], depths[1], nether != null && SeamLayout.of(nether) != null));
 				// The map is made in the background and goes out when it is ready.
 				PlanetMap.of(server.overworld()).thenAccept(data -> server.execute(() -> {
-					if (handler.getPlayer().connection == handler) {
-						ServerPlayNetworking.send(handler.getPlayer(), new PlanetPayload(data));
+					if (!player.hasDisconnected()) {
+						PacketDistributor.sendToPlayer(player, new PlanetPayload(data));
 					}
 				})).exceptionally(error -> {
 					org.slf4j.LoggerFactory.getLogger("cubism").error("The planet map failed", error);

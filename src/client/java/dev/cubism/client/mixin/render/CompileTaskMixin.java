@@ -12,11 +12,11 @@ import org.spongepowered.asm.mixin.injection.At;
 @Mixin(targets = "net.minecraft.client.renderer.chunk.SectionRenderDispatcher$RenderSection$RebuildTask")
 public abstract class CompileTaskMixin {
 	@Shadow
-	private SectionRenderDispatcher.RenderSection field_20839;
+	private SectionRenderDispatcher.RenderSection this$1;
 
 	@ModifyExpressionValue(method = "doTask", at = @At(value = "NEW", target = "Lnet/minecraft/client/renderer/chunk/SectionRenderDispatcher$CompiledSection;"))
 	private SectionRenderDispatcher.CompiledSection cubism$recordNode(SectionRenderDispatcher.CompiledSection mesh) {
-		SeamRenderer.COMPILED_FOR.put(mesh, net.minecraft.core.SectionPos.asLong(this.field_20839.getOrigin()));
+		SeamRenderer.COMPILED_FOR.put(mesh, net.minecraft.core.SectionPos.asLong(this.this$1.getOrigin()));
 		LoadTraceClient.COMPILED.incrementAndGet();
 		return mesh;
 	}

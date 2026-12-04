@@ -1,79 +1,77 @@
 package dev.cubism.client;
 
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import dev.cubism.client.debug.DebugLight;
 import dev.cubism.client.debug.LoadTraceClient;
 import dev.cubism.client.render.CubeSky;
+import dev.cubism.client.render.PlanetView;
 import dev.cubism.client.render.SeamRenderer;
 import dev.cubism.cube.CubePlanetMath;
 import dev.cubism.cube.SeamLayout;
 import dev.cubism.debug.LoadTrace;
 import dev.cubism.network.CubeNetworking;
-import com.mojang.brigadier.arguments.IntegerArgumentType;
-import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientWorldEvents;
+import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.piston.MovingPistonBlock;
 import net.minecraft.world.level.block.piston.PistonMovingBlockEntity;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.loading.FMLEnvironment;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.level.LevelEvent;
 
 import java.io.File;
 
-public class CubismClient implements ClientModInitializer {
-	@Override
-	public void onInitializeClient() {
+public class CubismClient {
+	public static void init(IEventBus modEventBus) {
 		LoadTrace.enabled |= ClientConfig.traceLoads;
-		CubeSky.init();
-		// Debug: writes a trace of the next seconds to logs/cubism-load-<time>.log, with the lines of DebugTrace.
-		ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(
-			ClientCommandManager.literal("cubetrace").then(ClientCommandManager.argument("seconds", IntegerArgumentType.integer(1, 600)).executes(context -> {
-				LoadTrace.enabled = true;
-				LoadTraceClient.begin("/cubetrace");
-				LoadTrace.endAfter(IntegerArgumentType.getInteger(context, "seconds") * 1000L);
-				context.getSource().sendFeedback(net.minecraft.network.chat.Component.literal("Tracing to logs/cubism-load-*.log"));
-				return 1;
-			}))));
-		if (ClientConfig.debugCommands) {
-			ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(
-				ClientCommandManager.literal("cubelight").executes(context -> DebugLight.print())));
-			ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(
-				ClientCommandManager.literal("cubevoxy").then(ClientCommandManager.literal("hide").then(
-					ClientCommandManager.argument("mode", IntegerArgumentType.integer(0, 2)).executes(context -> {
-						ClientConfig.voxyHide = IntegerArgumentType.getInteger(context, "mode");
-						return 1;
-					}))).then(ClientCommandManager.literal("only").then(
-					ClientCommandManager.argument("face", IntegerArgumentType.integer(-1, 6)).executes(context -> {
-						ClientConfig.voxyOnly = IntegerArgumentType.getInteger(context, "face");
-						return 1;
-					})))));
-		}
+		CubeSky.init(modEventBus);
 
-		ClientPlayNetworking.registerGlobalReceiver(CubeNetworking.SeamPayload.TYPE, (payload, context) -> {
+		// Debug: writes a trace of the next seconds to logs/cubism-load-<time>.log, with the lines of DebugTrace.
+		NeoForge.EVENT_BUS.addListener((RegisterClientCommandsEvent event) -> {
+			event.getDispatcher().register(
+				Commands.literal("cubetrace").then(Commands.argument("seconds", IntegerArgumentType.integer(1, 600)).executes(context -> {
+					LoadTrace.enabled = true;
+					LoadTraceClient.begin("/cubetrace");
+					LoadTrace.endAfter(IntegerArgumentType.getInteger(context, "seconds") * 1000L);
+					context.getSource().sendSuccess(() -> Component.literal("Tracing to logs/cubism-load-*.log"), false);
+					return 1;
+				})));
+			if (ClientConfig.debugCommands) {
+				event.getDispatcher().register(
+					Commands.literal("cubelight").executes(context -> DebugLight.print()));
+				event.getDispatcher().register(
+					Commands.literal("cubevoxy").then(Commands.literal("hide").then(
+						Commands.argument("mode", IntegerArgumentType.integer(0, 2)).executes(context -> {
+							ClientConfig.voxyHide = IntegerArgumentType.getInteger(context, "mode");
+							return 1;
+						}))).then(Commands.literal("only").then(
+						Commands.argument("face", IntegerArgumentType.integer(-1, 6)).executes(context -> {
+							ClientConfig.voxyOnly = IntegerArgumentType.getInteger(context, "face");
+							return 1;
+						}))));
+			}
+		});
+
+		CubeNetworking.seamHandler = payload -> {
 			CubePlanetMath.setEdgeRounding(payload.edgeRounding());
 			SeamLayout overworld = new SeamLayout(payload.diameterChunks(), payload.deepslateDepth(), payload.coreDepth());
 			SeamLayout.setClient(overworld, payload.cubeNether() ? SeamLayout.nether(overworld) : null);
-			ClientLevel level = context.client().level;
+			ClientLevel level = Minecraft.getInstance().level;
 			SeamClient.layout = level == null ? null : SeamLayout.of(level);
-		});
+		};
 
-		ClientPlayNetworking.registerGlobalReceiver(CubeNetworking.PlanetPayload.TYPE, (payload, context) -> context.client().execute(() -> dev.cubism.client.render.PlanetView.receive(payload)));
-		net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> dev.cubism.client.render.PlanetView.clear());
+		CubeNetworking.planetHandler = PlanetView::receive;
 
-		// The seam chunks of the old level are of another cube, or of none.
-		ClientWorldEvents.AFTER_CLIENT_WORLD_CHANGE.register((client, level) -> {
-			SeamRenderer.clear();
-			SeamClient.layout = SeamLayout.of(level);
-		});
-
-		ClientPlayNetworking.registerGlobalReceiver(CubeNetworking.MovingBlockPayload.TYPE, (payload, context) -> {
-			ClientLevel level = context.client().level;
+		CubeNetworking.movingBlockHandler = payload -> {
+			ClientLevel level = Minecraft.getInstance().level;
 			if (level == null) {
 				return;
 			}
@@ -88,19 +86,29 @@ public class CubismClient implements ClientModInitializer {
 			level.setBlockEntity(MovingPistonBlock.newMovingBlockEntity(
 				pos, payload.pistonState(), payload.movedState(), payload.direction(), payload.extending(), payload.source()
 			));
+		};
+
+		// The seam chunks of the old level are of another cube, or of none.
+		NeoForge.EVENT_BUS.addListener((LevelEvent.Load event) -> {
+			if (event.getLevel() instanceof ClientLevel level) {
+				SeamRenderer.clear();
+				SeamClient.layout = SeamLayout.of(level);
+			}
 		});
 
-		if (FabricLoader.getInstance().isDevelopmentEnvironment()) {
+		if (!FMLEnvironment.production) {
 			// Lets test scripts take a screenshot of the game without a keypress: create screenshot.request in the game directory.
-			ClientTickEvents.END_CLIENT_TICK.register(client -> {
+			NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> {
+				Minecraft client = Minecraft.getInstance();
 				File request = new File(client.gameDirectory, "screenshot.request");
 				if (request.delete()) {
-					net.minecraft.client.Screenshot.grab(client.gameDirectory, client.getMainRenderTarget(), msg -> {});
+					Screenshot.grab(client.gameDirectory, client.getMainRenderTarget(), msg -> {});
 				}
 			});
 		}
 
-		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+		NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
+			PlanetView.clear();
 			LoadTrace.end("disconnected");
 			SeamClient.layout = null;
 			SeamLayout.setClient(null, null);

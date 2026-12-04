@@ -2,6 +2,7 @@ package dev.cubism.mixin.entity;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dev.cubism.cube.SeamLayout;
 import dev.cubism.seam.SeamCrossing;
 import net.minecraft.core.BlockPos;
@@ -37,9 +38,12 @@ public abstract class AbstractMinecartMixin {
 		}
 	}
 
-	@ModifyConstant(method = "moveAlongTrack", require = 1, constant = @Constant(doubleValue = SLIDE_SPEED))
-	private double cubism$noStraightSlide(double slideSpeed) {
-		return this.cubism$turned() ? 0.0 : slideSpeed;
+	@WrapOperation(
+		method = "moveAlongTrack",
+		at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/vehicle/AbstractMinecart;getSlopeAdjustment()D")
+	)
+	private double cubism$noStraightSlide(AbstractMinecart instance, Operation<Double> original) {
+		return this.cubism$turned() ? 0.0 : original.call(instance);
 	}
 
 	@ModifyConstant(method = "moveAlongTrack", require = 1, constant = @Constant(doubleValue = 0.05))

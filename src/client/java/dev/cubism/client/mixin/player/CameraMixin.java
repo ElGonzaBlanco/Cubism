@@ -277,8 +277,8 @@ public abstract class CameraMixin {
 		return Math.abs(q.x) > 1.0E-6F || Math.abs(q.y) > 1.0E-6F || Math.abs(q.z) > 1.0E-6F;
 	}
 
-	@Inject(method = "setRotation", at = @At("TAIL"))
-	private void cubism$applyFrameRotation(float yRot, float xRot, CallbackInfo ci) {
+	@Inject(method = "setRotation(FFF)V", at = @At("TAIL"))
+	private void cubism$applyFrameRotation(float yRot, float xRot, float roll, CallbackInfo ci) {
 		if (this.cubism$isTurned()) {
 			this.rotation.premul(this.cubism$frameRotation);
 			FORWARDS.rotate(this.rotation, this.forwards);

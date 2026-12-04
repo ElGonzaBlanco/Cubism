@@ -10,10 +10,10 @@ import org.jspecify.annotations.Nullable;
 
 public final class SeamClient {
 	/** True when Sodium draws the terrain. Sodium replaces the vanilla section renderer that the seam renderer hooks. */
-	public static final boolean SODIUM = net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("sodium");
-	public static final boolean IRIS = net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("iris");
-	public static final boolean VOXY = net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("voxy");
-	public static final boolean ENTITY_CULLING = net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("entityculling");
+	public static final boolean SODIUM = net.neoforged.fml.ModList.get().isLoaded("sodium");
+	public static final boolean IRIS = net.neoforged.fml.ModList.get().isLoaded("iris");
+	public static final boolean VOXY = net.neoforged.fml.ModList.get().isLoaded("voxy");
+	public static final boolean ENTITY_CULLING = net.neoforged.fml.ModList.get().isLoaded("entityculling");
 	/** The seam layout of the level the client plays in, or null when the level has no seams. */
 	public static volatile @Nullable SeamLayout layout;
 	/**

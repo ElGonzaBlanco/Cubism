@@ -52,7 +52,7 @@ public final class CoreCavern extends Feature<NoneFeatureConfiguration> {
 		long seed = level.getSeed();
 
 		BlockState bedrock = Blocks.BEDROCK.defaultBlockState();
-		BlockState budding = CoreBlocks.BUDDING_BEDROCK.defaultBlockState();
+		BlockState budding = CoreBlocks.BUDDING_BEDROCK.get().defaultBlockState();
 		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 		boolean placed = false;
 		List<int[]> buddingPositions = new ArrayList<>();

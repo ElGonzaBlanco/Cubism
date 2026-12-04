@@ -1,6 +1,13 @@
 plugins {
-	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+	id 'net.neoforged.moddev' version "${moddev_version}"
 	id 'maven-publish'
+}
+
+version = project.version
+group = project.group
+
+base {
+	archivesName = 'cubism'
 }
 
 repositories {
@@ -17,20 +24,30 @@ repositories {
 	}
 }
 
-loom {
-	splitEnvironmentSourceSets()
-	accessWidenerPath = file("src/main/resources/cubism.accesswidener")
+neoForge {
+	version = project.neo_version
+
+	accessTransformers {
+		file('src/main/resources/META-INF/accesstransformer.cfg')
+	}
 
 	runs {
 		client {
-			vmArgs "-Xmx8G"
+			client()
+			jvmArgument '-Xmx8G'
+			def qp = providers.gradleProperty('quickPlaySingleplayer')
+			if (qp.isPresent()) {
+				programArguments.addAll('--quickPlaySingleplayer', qp.get())
+			}
+		}
+		server {
+			server()
 		}
 	}
 
 	mods {
-		"cubism" {
-			sourceSet sourceSets.main
-			sourceSet sourceSets.client
+		cubism {
+			sourceSet(sourceSets.main)
 		}
 	}
 }
@@ -38,31 +55,33 @@ loom {
 sourceSets {
 	main {
 		java {
+			srcDir 'src/client/java'
 			exclude '**/compat/**'
+			exclude '**/IndigoAoCalculatorMixin.java'
 		}
-	}
-	client {
-		java {
-			exclude '**/compat/**'
+		resources {
+			srcDir 'src/client/resources'
+			exclude 'fabric.mod.json'
+			exclude 'cubism.accesswidener'
+			exclude 'cubism.compat.*.mixins.json'
 		}
 	}
 }
 
 dependencies {
-	minecraft "com.mojang:minecraft:${project.minecraft_version}"
-	mappings loom.officialMojangMappings()
-	modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
-	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 	compileOnly "org.jspecify:jspecify:1.0.0"
-	// Compat mods disabled during initial 1.21.1 port.
 }
 
 processResources {
-	def version = project.version
-	inputs.property "version", version
+	def replaceProperties = [
+		version: project.version,
+		minecraft_version: project.minecraft_version,
+		neo_version: project.neo_version
+	]
+	inputs.properties replaceProperties
 
-	filesMatching("fabric.mod.json") {
-		expand "version": version
+	filesMatching(['META-INF/neoforge.mods.toml']) {
+		expand replaceProperties
 	}
 }
 

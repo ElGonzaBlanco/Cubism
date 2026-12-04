@@ -32,7 +32,7 @@ public abstract class VillagerMixin {
 			self.getOffers().add(new MerchantOffer(
 				new ItemCost(Items.EMERALD, 12),
 				Optional.of(new ItemCost(Items.DIAMOND, 2)),
-				new ItemStack(GravityLock.HEAVY_UPGRADE_TEMPLATE),
+				new ItemStack(GravityLock.HEAVY_UPGRADE_TEMPLATE.get()),
 				3, 5, 0.2F
 			));
 		}

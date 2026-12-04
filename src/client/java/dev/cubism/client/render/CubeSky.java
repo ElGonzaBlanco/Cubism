@@ -13,7 +13,8 @@ import dev.cubism.client.SeamClient;
 import dev.cubism.cube.SeamLayout;
 import dev.cubism.time.CubeTime;
 import dev.cubism.time.CubeTimeLevel;
-import net.fabricmc.fabric.api.client.rendering.v1.CoreShaderRegistrationCallback;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.client.event.RegisterShadersEvent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.GameRenderer;
@@ -68,11 +69,15 @@ public final class CubeSky {
 	private CubeSky() {}
 
 	/** Registers core shaders for the cube air, coarse planet, and clouds. */
-	public static void init() {
-		CoreShaderRegistrationCallback.EVENT.register(context -> {
-			context.register(ResourceLocation.fromNamespaceAndPath("cubism", "air"), DefaultVertexFormat.POSITION, shader -> airShader = shader);
-			context.register(ResourceLocation.fromNamespaceAndPath("cubism", "planet"), DefaultVertexFormat.POSITION_COLOR, shader -> PlanetView.shader = shader);
-			context.register(ResourceLocation.fromNamespaceAndPath("cubism", "clouds"), DefaultVertexFormat.POSITION_COLOR, shader -> CubeClouds.shader = shader);
+	public static void init(IEventBus modEventBus) {
+		modEventBus.addListener((RegisterShadersEvent event) -> {
+			try {
+				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "air"), DefaultVertexFormat.POSITION), shader -> airShader = shader);
+				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "planet"), DefaultVertexFormat.POSITION_COLOR), shader -> PlanetView.shader = shader);
+				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "clouds"), DefaultVertexFormat.POSITION_COLOR), shader -> CubeClouds.shader = shader);
+			} catch (java.io.IOException e) {
+				throw new java.io.UncheckedIOException("Failed to register Cubism shaders", e);
+			}
 		});
 	}
 

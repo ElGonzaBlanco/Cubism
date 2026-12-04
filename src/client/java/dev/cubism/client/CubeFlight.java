@@ -417,7 +417,7 @@ public final class CubeFlight {
 		}
 		try {
 			if (lookLog == null) {
-				java.nio.file.Path file = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("logs").resolve("cubism-look.log");
+				java.nio.file.Path file = net.neoforged.fml.loading.FMLPaths.GAMEDIR.get().resolve("logs").resolve("cubism-look.log");
 				lookLog = new java.io.PrintWriter(java.nio.file.Files.newBufferedWriter(file), false);
 			}
 			SeamLayout layout = SeamLayout.of(player.level());

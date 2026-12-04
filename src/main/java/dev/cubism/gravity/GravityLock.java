@@ -1,19 +1,14 @@
 package dev.cubism.gravity;
 
 import dev.cubism.CubismMod;
-import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
-import net.fabricmc.fabric.api.registry.FabricBrewingRecipeRegistryBuilder;
 import dev.cubism.cube.SeamLayout;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
-import net.minecraft.core.Registry;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.tags.TagKey;
 import net.minecraft.util.Mth;
@@ -27,19 +22,26 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.ArmorMaterial;
+import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.item.SmithingTemplateItem;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.SmithingTemplateItem;
 import net.minecraft.world.item.alchemy.Potion;
 import net.minecraft.world.item.alchemy.Potions;
 import net.minecraft.world.item.crafting.Ingredient;
-import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
+import net.neoforged.neoforge.event.brewing.RegisterBrewingRecipesEvent;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredItem;
+import net.neoforged.neoforge.registries.DeferredRegister;
 
 import java.util.EnumMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Steadfast keeps an entity in the region of the face it stands on: it does not cross a diagonal, so its down stays
@@ -47,20 +49,25 @@ import java.util.Map;
  * {@code BlockCollisionsMixin}), so the entity walks on that rock as on a wall, under the vanilla pull.
  */
 public final class GravityLock {
-	public static final Holder<MobEffect> STEADFAST = Registry.registerForHolder(
-		BuiltInRegistries.MOB_EFFECT, id("steadfast"), new MobEffect(MobEffectCategory.BENEFICIAL, 0x9A5CC6) {}
+	private static final DeferredRegister<MobEffect> MOB_EFFECTS = DeferredRegister.create(Registries.MOB_EFFECT, CubismMod.MOD_ID);
+	private static final DeferredRegister<Potion> POTIONS = DeferredRegister.create(Registries.POTION, CubismMod.MOD_ID);
+	private static final DeferredRegister<ArmorMaterial> ARMOR_MATERIALS = DeferredRegister.create(Registries.ARMOR_MATERIAL, CubismMod.MOD_ID);
+	private static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(CubismMod.MOD_ID);
+
+	public static final Holder<MobEffect> STEADFAST = MOB_EFFECTS.register(
+		"steadfast", () -> new MobEffect(MobEffectCategory.BENEFICIAL, 0x9A5CC6) {}
 	);
-	public static final Holder<Potion> STEADFAST_POTION = Registry.registerForHolder(
-		BuiltInRegistries.POTION, id("steadfast"), new Potion("steadfast", new MobEffectInstance(STEADFAST, 3600))
+	public static final Holder<Potion> STEADFAST_POTION = POTIONS.register(
+		"steadfast", () -> new Potion("steadfast", new MobEffectInstance(STEADFAST, 3600))
 	);
-	public static final Holder<Potion> LONG_STEADFAST_POTION = Registry.registerForHolder(
-		BuiltInRegistries.POTION, id("long_steadfast"), new Potion("steadfast", new MobEffectInstance(STEADFAST, 9600))
+	public static final Holder<Potion> LONG_STEADFAST_POTION = POTIONS.register(
+		"long_steadfast", () -> new Potion("steadfast", new MobEffectInstance(STEADFAST, 9600))
 	);
 
 	// Diamond values with the knockback resistance of netherite.
-	private static final Holder<ArmorMaterial> HEAVY = Registry.registerForHolder(
-		BuiltInRegistries.ARMOR_MATERIAL, id("heavy_boots"),
-		new ArmorMaterial(
+	private static final DeferredHolder<ArmorMaterial, ArmorMaterial> HEAVY = ARMOR_MATERIALS.register(
+		"heavy_boots",
+		() -> new ArmorMaterial(
 			Util.make(new EnumMap<>(ArmorItem.Type.class), map -> map.put(ArmorItem.Type.BOOTS, 3)),
 			10, SoundEvents.ARMOR_EQUIP_NETHERITE,
 			() -> Ingredient.of(TagKey.create(Registries.ITEM, id("repairs_heavy_boots"))),
@@ -68,13 +75,13 @@ public final class GravityLock {
 			2.0F, 0.1F
 		)
 	);
-	public static final Item HEAVY_BOOTS = Registry.register(
-		BuiltInRegistries.ITEM, id("heavy_boots"),
-		new ArmorItem(HEAVY, ArmorItem.Type.BOOTS, new Item.Properties().durability(ArmorItem.Type.BOOTS.getDurability(33)))
+	public static final DeferredItem<Item> HEAVY_BOOTS = ITEMS.register(
+		"heavy_boots",
+		() -> new ArmorItem(HEAVY, ArmorItem.Type.BOOTS, new Item.Properties().durability(ArmorItem.Type.BOOTS.getDurability(33)))
 	);
-	public static final Item HEAVY_UPGRADE_TEMPLATE = Registry.register(
-		BuiltInRegistries.ITEM, id("heavy_upgrade_smithing_template"),
-		new SmithingTemplateItem(
+	public static final DeferredItem<Item> HEAVY_UPGRADE_TEMPLATE = ITEMS.register(
+		"heavy_upgrade_smithing_template",
+		() -> new SmithingTemplateItem(
 			templateText("applies_to"), templateText("ingredients"), templateText("upgrade_description"),
 			templateText("base_slot_description"), templateText("additions_slot_description"),
 			List.of(ResourceLocation.withDefaultNamespace("item/empty_armor_slot_boots")),
@@ -86,12 +93,21 @@ public final class GravityLock {
 
 	private GravityLock() {}
 
-	public static void register() {
-		ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.COMBAT).register(output -> output.addAfter(Items.TURTLE_HELMET, HEAVY_BOOTS));
-		ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.INGREDIENTS).register(output -> output.addAfter(Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE, HEAVY_UPGRADE_TEMPLATE));
-		FabricBrewingRecipeRegistryBuilder.BUILD.register(builder -> {
-			builder.registerPotionRecipe(Potions.AWKWARD, Ingredient.of(Items.SHULKER_SHELL), STEADFAST_POTION);
-			builder.registerPotionRecipe(STEADFAST_POTION, Ingredient.of(Items.REDSTONE), LONG_STEADFAST_POTION);
+	public static void register(IEventBus modEventBus) {
+		MOB_EFFECTS.register(modEventBus);
+		POTIONS.register(modEventBus);
+		ARMOR_MATERIALS.register(modEventBus);
+		ITEMS.register(modEventBus);
+		modEventBus.addListener((BuildCreativeModeTabContentsEvent event) -> {
+			if (event.getTabKey() == CreativeModeTabs.COMBAT) {
+				event.insertAfter(new ItemStack(Items.TURTLE_HELMET), new ItemStack(HEAVY_BOOTS.get()), CreativeModeTab.TabVisibility.PARENT_AND_SEARCH_TABS);
+			} else if (event.getTabKey() == CreativeModeTabs.INGREDIENTS) {
+				event.insertAfter(new ItemStack(Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE), new ItemStack(HEAVY_UPGRADE_TEMPLATE.get()), CreativeModeTab.TabVisibility.PARENT_AND_SEARCH_TABS);
+			}
+		});
+		NeoForge.EVENT_BUS.addListener((RegisterBrewingRecipesEvent event) -> {
+			event.getBuilder().addMix(Potions.AWKWARD, Items.SHULKER_SHELL, STEADFAST_POTION);
+			event.getBuilder().addMix(STEADFAST_POTION, Items.REDSTONE, LONG_STEADFAST_POTION);
 		});
 	}
 
@@ -172,7 +188,7 @@ public final class GravityLock {
 	 * they come off. Their effect has no particles, which a potion or a command effect has, so a running potion stays.
 	 */
 	public static void tickBoots(Player player) {
-		if (player.getItemBySlot(EquipmentSlot.FEET).is(HEAVY_BOOTS)) {
+		if (player.getItemBySlot(EquipmentSlot.FEET).is(HEAVY_BOOTS.get())) {
 			player.addEffect(new MobEffectInstance(STEADFAST, BOOTS_TICKS, 0, false, false, true));
 			return;
 		}

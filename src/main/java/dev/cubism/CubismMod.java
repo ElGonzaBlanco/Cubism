@@ -9,31 +9,33 @@ import dev.cubism.network.CubeNetworking;
 import dev.cubism.seam.SeamCrossing;
 import dev.cubism.seam.SeamLight;
 import dev.cubism.seam.SeamTrackingView;
-import dev.cubism.worldgen.CubePregen;
-import net.fabricmc.fabric.api.biome.v1.BiomeModifications;
-import net.fabricmc.fabric.api.biome.v1.BiomeSelectors;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.api.ModInitializer;
-import java.util.Comparator;
 import net.minecraft.core.Holder;
-import net.minecraft.core.Registry;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.dimension.DimensionType;
-import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 import net.minecraft.world.level.levelgen.presets.WorldPreset;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.level.ChunkEvent;
+import net.neoforged.neoforge.event.tick.LevelTickEvent;
+import net.neoforged.neoforge.registries.DeferredRegister;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Comparator;
 
-public class CubismMod implements ModInitializer {
+@Mod(CubismMod.MOD_ID)
+public class CubismMod {
 	public static final String MOD_ID = "cubism";
 	private static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
@@ -85,20 +87,35 @@ public class CubismMod implements ModInitializer {
 		ResourceLocation.fromNamespaceAndPath(MOD_ID, "core_cavern")
 	);
 
-	@Override
-	public void onInitialize() {
-		Registry.register(BuiltInRegistries.FEATURE, ResourceLocation.fromNamespaceAndPath(MOD_ID, "core_cavern"), new CoreCavern());
-		CoreBlocks.register();
-		BiomeModifications.addFeature(BiomeSelectors.all(), GenerationStep.Decoration.RAW_GENERATION, CORE_CAVERN);
-		ExtraItemSources.register();
-		GravityLock.register();
-		CubeNetworking.register();
-		ServerChunkEvents.CHUNK_LOAD.register((level, chunk) -> SeamLight.onChunkLoad(level, chunk));
-		ServerTickEvents.END_WORLD_TICK.register(level -> {
-			SeamCrossing.tick(level);
-			if (level.getGameTime() % SeamTrackingView.REFRESH_TICKS == 0) {
-				SeamTrackingView.refreshTickets(level);
+	private static final DeferredRegister<Feature<?>> FEATURES = DeferredRegister.create(Registries.FEATURE, MOD_ID);
+
+	static {
+		FEATURES.register("core_cavern", CoreCavern::new);
+	}
+
+	public CubismMod(IEventBus modEventBus, Dist dist) {
+		FEATURES.register(modEventBus);
+		CoreBlocks.register(modEventBus);
+		ExtraItemSources.register(modEventBus);
+		GravityLock.register(modEventBus);
+		CubeNetworking.register(modEventBus);
+
+		NeoForge.EVENT_BUS.addListener((ChunkEvent.Load event) -> {
+			if (event.getLevel() instanceof ServerLevel level && event.getChunk() instanceof LevelChunk chunk) {
+				SeamLight.onChunkLoad(level, chunk);
 			}
 		});
+		NeoForge.EVENT_BUS.addListener((LevelTickEvent.Post event) -> {
+			if (event.getLevel() instanceof ServerLevel level) {
+				SeamCrossing.tick(level);
+				if (level.getGameTime() % SeamTrackingView.REFRESH_TICKS == 0) {
+					SeamTrackingView.refreshTickets(level);
+				}
+			}
+		});
+
+		if (dist.isClient()) {
+			dev.cubism.client.CubismClient.init(modEventBus);
+		}
 	}
 }

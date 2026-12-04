@@ -3,7 +3,7 @@ package dev.cubism.debug;
 import dev.cubism.mixin.tracking.ChunkMapAccessor;
 import dev.cubism.seam.SeamTrackingView;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
-import net.fabricmc.loader.api.FabricLoader;
+import net.neoforged.fml.loading.FMLPaths;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -95,7 +95,7 @@ public final class LoadTrace {
 		}
 		end("a new trace started");
 		String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"));
-		Path file = FabricLoader.getInstance().getGameDir().resolve("logs").resolve("cubism-load-" + time + ".log");
+		Path file = FMLPaths.GAMEDIR.get().resolve("logs").resolve("cubism-load-" + time + ".log");
 		try {
 			Files.createDirectories(file.getParent());
 			out = new PrintWriter(Files.newBufferedWriter(file, StandardCharsets.UTF_8), true);

@@ -1,6 +1,7 @@
 package dev.cubism.client;
 
-import net.fabricmc.loader.api.FabricLoader;
+import net.neoforged.fml.loading.FMLEnvironment;
+import net.neoforged.fml.loading.FMLPaths;
 
 import java.io.IOException;
 import java.io.Reader;
@@ -13,14 +14,14 @@ import java.util.Properties;
 public final class ClientConfig {
 	private static final String SHOW_STORAGE_LINE = "showStorageLine";
 	private static final String EDGE_CAMERA_TILT = "edgeCameraTilt";
-	private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("cubism-client.properties");
+	private static final Path FILE = FMLPaths.CONFIGDIR.get().resolve("cubism-client.properties");
 	private static final Properties PROPERTIES = read();
 
 	/** Whether the look, the walking yaw and the face of the player go to logs/cubism-look.log while the view frame is tilted. */
 	public static final boolean traceLook = Boolean.parseBoolean(PROPERTIES.getProperty("traceLook", "false"));
 
 	/** Whether /cubelight and /cubevoxy are registered. They are only of use when debugging the mod. */
-	public static final boolean debugCommands = FabricLoader.getInstance().isDevelopmentEnvironment()
+	public static final boolean debugCommands = !FMLEnvironment.production
 		|| Boolean.parseBoolean(PROPERTIES.getProperty("debugCommands", "false"));
 
 	/** Whether each world load writes a timeline to logs/cubism-load-<time>.log, see LoadTrace. */

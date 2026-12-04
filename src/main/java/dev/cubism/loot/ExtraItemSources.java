@@ -134,8 +134,15 @@ public final class ExtraItemSources {
 		return new MerchantOffer(new ItemCost(Items.EMERALD, emeralds), book, maxUses, xp, 0.05F);
 	}
 
-	public static void register() {
-		Registry.register(BuiltInRegistries.LOOT_CONDITION_TYPE, ResourceLocation.fromNamespaceAndPath(CubismMod.MOD_ID, "extra_item_sources"), Condition.TYPE);
+	private static final net.neoforged.neoforge.registries.DeferredRegister<net.minecraft.world.level.storage.loot.predicates.LootItemConditionType> LOOT_CONDITIONS =
+		net.neoforged.neoforge.registries.DeferredRegister.create(Registries.LOOT_CONDITION_TYPE, CubismMod.MOD_ID);
+
+	static {
+		LOOT_CONDITIONS.register("extra_item_sources", () -> Condition.TYPE);
+	}
+
+	public static void register(net.neoforged.bus.api.IEventBus modEventBus) {
+		LOOT_CONDITIONS.register(modEventBus);
 	}
 
 	private ExtraItemSources() {
