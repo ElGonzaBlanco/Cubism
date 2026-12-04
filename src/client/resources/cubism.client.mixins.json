@@ -32,6 +32,7 @@
 		"render.GameRendererMixin",
 		"render.LevelRendererMixin",
 		"render.LevelRendererVanillaMixin",
+		"render.LightTextureMixin",
 		"render.ItemPickupParticleMixin",
 		"render.ParticleEngineMixin",
 		"render.ParticleMixin",

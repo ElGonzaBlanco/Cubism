@@ -23,6 +23,15 @@ config="cubism.compat.sodium.mixins.json"
 [[mixins]]
 config="cubism.compat.iris.mixins.json"
 
+[[mixins]]
+config="cubism.compat.entityculling.mixins.json"
+
+[[mixins]]
+config="cubism.compat.xaerominimap.mixins.json"
+
+[[mixins]]
+config="cubism.compat.xaeroworldmap.mixins.json"
+
 [[dependencies.cubism]]
 modId="neoforge"
 type="required"

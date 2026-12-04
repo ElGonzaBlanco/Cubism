@@ -62,14 +62,6 @@ sourceSets {
 			srcDir 'src/client/java'
 			exclude '**/compat/voxy/**'
 			exclude '**/compat/voxyworldgenv3/**'
-			exclude '**/compat/entityculling/**'
-			exclude '**/compat/xaerominimap/**'
-			exclude '**/compat/xaeroworldmap/**'
-			exclude '**/compat/lithostitched/**'
-			exclude '**/compat/BarrelRoll.java'
-			exclude '**/compat/XaeroSpace.java'
-			exclude '**/compat/sodium/FaceLightBlend.java'
-			exclude '**/compat/sodium/TerrainShaderPatch.java'
 			exclude '**/compat/sodium/mixin/DefaultChunkRendererMixin.java'
 			exclude '**/compat/sodium/mixin/ShaderChunkRendererMixin.java'
 			exclude '**/compat/sodium/mixin/ShaderManagerMixin.java'
@@ -80,12 +72,8 @@ sourceSets {
 			srcDir 'src/client/resources'
 			exclude 'fabric.mod.json'
 			exclude 'cubism.accesswidener'
-			exclude 'cubism.compat.entityculling.mixins.json'
 			exclude 'cubism.compat.voxy.mixins.json'
 			exclude 'cubism.compat.voxyworldgenv3.mixins.json'
-			exclude 'cubism.compat.xaerominimap.mixins.json'
-			exclude 'cubism.compat.xaeroworldmap.mixins.json'
-			exclude 'cubism.compat.lithostitched.mixins.json'
 		}
 	}
 }
@@ -103,6 +91,11 @@ dependencies {
 		configurations.sodiumWrapper.collectMany { zipTree(it).matching { include 'META-INF/jarjar/*sodium*-mod.jar' }.files }
 	})
 	compileOnly "maven.modrinth:iris:${project.iris_version}"
+	compileOnly "maven.modrinth:entityculling:8uamSG2K"
+	compileOnly "maven.modrinth:xaeros-minimap:irjR7dHk"
+	compileOnly "maven.modrinth:xaeros-world-map:SnQ4SoDe"
+	compileOnly "maven.modrinth:lithostitched:cZu4cHY3"
+	compileOnly "maven.modrinth:do-a-barrel-roll:Zj604q5O"
 }
 
 processResources {

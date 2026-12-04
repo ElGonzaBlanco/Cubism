@@ -93,6 +93,15 @@ public final class SeamFaces {
 		return working >= 0 ? working : primary;
 	}
 
+	/** Camera position in {@code face}'s storage frame for the active draw, or the main camera if none. */
+	public static Vec3 cameraPos(int face) {
+		if (working >= 0 && face >= 0 && face < FACES && position[face] != null) {
+			Vector3d p = position[face];
+			return new Vec3(p.x, p.y, p.z);
+		}
+		return Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+	}
+
 	public static void setPrimary(int face) {
 		primary = face;
 	}

@@ -35,6 +35,9 @@ public record SeamTrackingView(
 		for (long chunk : this.nearSeamChunks) {
 			ChunkPos pos = new ChunkPos(chunk);
 			level.getChunkSource().addRegionTicket(CubismMod.SEAM_TICKET, pos, 1, pos);
+			if (this.simulatedSeamChunks.contains(chunk)) {
+				level.getChunkSource().addRegionTicket(CubismMod.SEAM_SIMULATION_TICKET, pos, 2, pos, true);
+			}
 		}
 		if (!this.baseLoaded(level)) {
 			return;
@@ -44,8 +47,10 @@ public record SeamTrackingView(
 			level.getChunkSource().addRegionTicket(CubismMod.SEAM_TICKET, pos, 1, pos);
 		}
 		for (long chunk : this.simulatedSeamChunks) {
-			ChunkPos pos = new ChunkPos(chunk);
-			level.getChunkSource().addRegionTicket(CubismMod.SEAM_SIMULATION_TICKET, pos, 2, pos);
+			if (!this.nearSeamChunks.contains(chunk)) {
+				ChunkPos pos = new ChunkPos(chunk);
+				level.getChunkSource().addRegionTicket(CubismMod.SEAM_SIMULATION_TICKET, pos, 2, pos, true);
+			}
 		}
 	}
 

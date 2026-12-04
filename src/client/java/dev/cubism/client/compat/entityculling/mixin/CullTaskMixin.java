@@ -4,7 +4,8 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import dev.cubism.client.SeamClient;
-import dev.cubism.client.render.SeamRenderer;
+import dev.cubism.cube.SeamLayout;
+import dev.cubism.seam.SeamInteraction;
 import dev.tr7zw.entityculling.CullTask;
 import dev.tr7zw.entityculling.access.Cullable;
 import net.minecraft.world.entity.Entity;
@@ -22,10 +23,20 @@ public abstract class CullTaskMixin {
 	@WrapOperation(method = {"cullEntities", "cullBlockEntities"}, at = @At(value = "INVOKE", target = "Ldev/tr7zw/entityculling/access/Cullable;setCulled(Z)V"))
 	private void cubism$keepOtherFaces(Cullable cullable, boolean culled, Operation<Void> original, @Local(argsOnly = true) Vec3 camera) {
 		boolean otherFace = culled && SeamClient.layout != null && switch (cullable) {
-			case Entity entity -> SeamRenderer.inOtherRegion(entity, camera.x, camera.z);
-			case BlockEntity blockEntity -> SeamRenderer.inOtherRegion(blockEntity.getBlockPos().getX() + 0.5, blockEntity.getBlockPos().getZ() + 0.5, camera.x, camera.z);
+			case Entity entity -> cubism$inOtherRegion(entity.getX(), entity.getZ(), camera.x, camera.z);
+			case BlockEntity blockEntity -> cubism$inOtherRegion(blockEntity.getBlockPos().getX() + 0.5, blockEntity.getBlockPos().getZ() + 0.5, camera.x, camera.z);
 			default -> false;
 		};
 		original.call(cullable, culled && !otherFace);
+	}
+
+	private static boolean cubism$inOtherRegion(double x, double z, double cameraX, double cameraZ) {
+		SeamLayout layout = SeamClient.layout;
+		if (layout == null) {
+			return false;
+		}
+		int cameraFace = SeamInteraction.regionFace(layout, cameraX, cameraZ);
+		int face = SeamInteraction.regionFace(layout, x, z);
+		return cameraFace >= 0 && face >= 0 && face != cameraFace;
 	}
 }
