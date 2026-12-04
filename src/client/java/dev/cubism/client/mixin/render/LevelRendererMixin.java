@@ -130,16 +130,6 @@ public abstract class LevelRendererMixin {
 	}
 
 	@WrapOperation(
-		method = "renderSectionLayer",
-		at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/VertexBuffer;draw()V")
-	)
-	private void cubism$skipUnuploadedBuffer(VertexBuffer buffer, Operation<Void> original) {
-		if (buffer.getFormat() != null) {
-			original.call(buffer);
-		}
-	}
-
-	@WrapOperation(
 		method = "renderLevel",
 		at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/entity/EntityRenderDispatcher;shouldRender(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/client/renderer/culling/Frustum;DDD)Z")
 	)
@@ -235,20 +225,32 @@ public abstract class LevelRendererMixin {
 		}
 	}
 
+	@Inject(method = "renderLevel", at = @At("HEAD"))
+	private void cubism$prepareSky(
+		DeltaTracker deltaTracker, boolean renderBlockOutline, Camera camera, net.minecraft.client.renderer.GameRenderer gameRenderer,
+		net.minecraft.client.renderer.LightTexture lightTexture, Matrix4f frustumMatrix, Matrix4f projectionMatrix,
+		CallbackInfo ci
+	) {
+		this.cubism$updateSky(camera, deltaTracker.getGameTimeDeltaPartialTick(false));
+	}
+
 	@Inject(method = "renderSky", at = @At("HEAD"))
 	private void cubism$extractSky(
 		Matrix4f frustumMatrix, Matrix4f projectionMatrix, float partialTicks, Camera camera, boolean isFoggy, Runnable setupFog, CallbackInfo ci
 	) {
+		if (isFoggy || camera.getFluidInCamera() == FogType.POWDER_SNOW || camera.getFluidInCamera() == FogType.LAVA || this.doesMobEffectBlockSky(camera)) {
+			cubism$celestial = null;
+			CubeSky.setCelestial(null);
+			return;
+		}
+		this.cubism$updateSky(camera, partialTicks);
+	}
+
+	@Unique
+	private void cubism$updateSky(Camera camera, float partialTicks) {
 		cubism$celestial = null;
 		CubeSky.setCelestial(null);
-		if (this.level == null || isFoggy) {
-			return;
-		}
-		FogType fogType = camera.getFluidInCamera();
-		if (fogType == FogType.POWDER_SNOW || fogType == FogType.LAVA || this.doesMobEffectBlockSky(camera)) {
-			return;
-		}
-		if (this.level.effects().skyType() != DimensionSpecialEffects.SkyType.NORMAL) {
+		if (this.level == null || this.level.effects().skyType() != DimensionSpecialEffects.SkyType.NORMAL) {
 			return;
 		}
 		SeamLayout layout = SeamLayout.of(this.level);

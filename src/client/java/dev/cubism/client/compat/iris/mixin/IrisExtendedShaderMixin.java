@@ -10,8 +10,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /** Gives a folded face the frame of its own face in the program of the pack, see {@link IrisFaceUniforms}. */
 @Mixin(value = ExtendedShader.class, remap = false)
 public abstract class IrisExtendedShaderMixin {
-	@Inject(method = "iris$setupState", at = @At("RETURN"))
+	@Inject(method = "apply", at = @At("RETURN"))
 	private void cubism$faceFrame(CallbackInfo ci) {
-		IrisFaceUniforms.onSetup(((ExtendedShader) (Object) this).getProgramId());
+		IrisFaceUniforms.onSetup(((ExtendedShader) (Object) this).getId());
 	}
 }

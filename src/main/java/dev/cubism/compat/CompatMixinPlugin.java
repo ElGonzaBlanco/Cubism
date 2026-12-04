@@ -2,7 +2,7 @@ package dev.cubism.compat;
 
 import java.util.List;
 import java.util.Set;
-import net.fabricmc.loader.api.FabricLoader;
+import net.neoforged.fml.loading.FMLLoader;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
@@ -17,7 +17,7 @@ public final class CompatMixinPlugin implements IMixinConfigPlugin {
 	@Override
 	public void onLoad(String mixinPackage) {
 		String mod = mixinPackage.substring(0, mixinPackage.lastIndexOf('.'));
-		this.modLoaded = FabricLoader.getInstance().isModLoaded(mod.substring(mod.lastIndexOf('.') + 1));
+		this.modLoaded = FMLLoader.getLoadingModList().getModFileById(mod.substring(mod.lastIndexOf('.') + 1)) != null;
 	}
 
 	@Override

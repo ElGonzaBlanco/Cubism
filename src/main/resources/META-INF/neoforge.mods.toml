@@ -17,6 +17,12 @@ config="cubism.mixins.json"
 [[mixins]]
 config="cubism.client.mixins.json"
 
+[[mixins]]
+config="cubism.compat.sodium.mixins.json"
+
+[[mixins]]
+config="cubism.compat.iris.mixins.json"
+
 [[dependencies.cubism]]
 modId="neoforge"
 type="required"

@@ -142,6 +142,9 @@ public abstract class ClientChunkCacheMixin {
 		}
 		chunk.replaceWithPacketData(buf, tag, consumer);
 		this.level.onChunkLoaded(pos);
+		if (SeamClient.SODIUM) {
+			dev.cubism.client.compat.sodium.SodiumLink.blockData(this.level, chunkX, chunkZ);
+		}
 		SeamRenderer.onChunkLoaded(pos);
 		SeamRenderer.markAcrossSeamsDirty(pos);
 		cir.setReturnValue(chunk);

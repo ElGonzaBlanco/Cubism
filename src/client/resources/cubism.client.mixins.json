@@ -1,6 +1,7 @@
 {
 	"required": true,
 	"package": "dev.cubism.client.mixin",
+	"plugin": "dev.cubism.client.CubismClientMixinPlugin",
 	"compatibilityLevel": "JAVA_21",
 	"client": [
 		"gui.AccessibilityOptionsScreenMixin",
@@ -30,6 +31,7 @@
 		"render.EntityRendererMixin",
 		"render.GameRendererMixin",
 		"render.LevelRendererMixin",
+		"render.LevelRendererVanillaMixin",
 		"render.ItemPickupParticleMixin",
 		"render.ParticleEngineMixin",
 		"render.ParticleMixin",

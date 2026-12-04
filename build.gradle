@@ -11,6 +11,10 @@ base {
 }
 
 repositories {
+	maven {
+		name = "CaffeineMC"
+		url = "https://maven.caffeinemc.net/releases"
+	}
 	exclusiveContent {
 		forRepository {
 			maven {
@@ -56,20 +60,49 @@ sourceSets {
 	main {
 		java {
 			srcDir 'src/client/java'
-			exclude '**/compat/**'
+			exclude '**/compat/voxy/**'
+			exclude '**/compat/voxyworldgenv3/**'
+			exclude '**/compat/entityculling/**'
+			exclude '**/compat/xaerominimap/**'
+			exclude '**/compat/xaeroworldmap/**'
+			exclude '**/compat/lithostitched/**'
+			exclude '**/compat/BarrelRoll.java'
+			exclude '**/compat/XaeroSpace.java'
+			exclude '**/compat/sodium/FaceLightBlend.java'
+			exclude '**/compat/sodium/TerrainShaderPatch.java'
+			exclude '**/compat/sodium/mixin/DefaultChunkRendererMixin.java'
+			exclude '**/compat/sodium/mixin/ShaderChunkRendererMixin.java'
+			exclude '**/compat/sodium/mixin/ShaderManagerMixin.java'
+			exclude '**/compat/iris/mixin/IrisShadowRendererMixin.java'
 			exclude '**/IndigoAoCalculatorMixin.java'
 		}
 		resources {
 			srcDir 'src/client/resources'
 			exclude 'fabric.mod.json'
 			exclude 'cubism.accesswidener'
-			exclude 'cubism.compat.*.mixins.json'
+			exclude 'cubism.compat.entityculling.mixins.json'
+			exclude 'cubism.compat.voxy.mixins.json'
+			exclude 'cubism.compat.voxyworldgenv3.mixins.json'
+			exclude 'cubism.compat.xaerominimap.mixins.json'
+			exclude 'cubism.compat.xaeroworldmap.mixins.json'
+			exclude 'cubism.compat.lithostitched.mixins.json'
 		}
 	}
 }
 
+configurations {
+	sodiumWrapper
+}
+
 dependencies {
 	compileOnly "org.jspecify:jspecify:1.0.0"
+	sodiumWrapper("net.caffeinemc:sodium-neoforge:${project.sodium_version}") {
+		transitive = false
+	}
+	compileOnly files(provider {
+		configurations.sodiumWrapper.collectMany { zipTree(it).matching { include 'META-INF/jarjar/*sodium*-mod.jar' }.files }
+	})
+	compileOnly "maven.modrinth:iris:${project.iris_version}"
 }
 
 processResources {
