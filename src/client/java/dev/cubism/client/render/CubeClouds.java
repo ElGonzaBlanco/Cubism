@@ -173,16 +173,16 @@ public final class CubeClouds {
 					if (fancy) {
 						// Top
 						quad(builder, x0, THICKNESS, z1, x1, THICKNESS, z1, x1, THICKNESS, z0, x0, THICKNESS, z0, 1.0F);
-						if (!cloud[index(x, z - 1)]) {
+						if (z == firstZ || !cloud[index(x, z - 1)]) {
 							quad(builder, x0, 0.0F, z0, x0, THICKNESS, z0, x1, THICKNESS, z0, x1, 0.0F, z0, 0.8F);
 						}
-						if (!cloud[index(x, z + 1)]) {
+						if (z == firstZ + SIZE - 1 || !cloud[index(x, z + 1)]) {
 							quad(builder, x1, 0.0F, z1, x1, THICKNESS, z1, x0, THICKNESS, z1, x0, 0.0F, z1, 0.8F);
 						}
-						if (!cloud[index(x - 1, z)]) {
+						if (x == firstX || !cloud[index(x - 1, z)]) {
 							quad(builder, x0, 0.0F, z1, x0, THICKNESS, z1, x0, THICKNESS, z0, x0, 0.0F, z0, 0.9F);
 						}
-						if (!cloud[index(x + 1, z)]) {
+						if (x == firstX + SIZE - 1 || !cloud[index(x + 1, z)]) {
 							quad(builder, x1, 0.0F, z0, x1, THICKNESS, z0, x1, THICKNESS, z1, x1, 0.0F, z1, 0.9F);
 						}
 					}

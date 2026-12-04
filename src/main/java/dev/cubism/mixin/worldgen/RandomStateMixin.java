@@ -1,6 +1,8 @@
 package dev.cubism.mixin.worldgen;
 
 import dev.cubism.cube.SeamLayout;
+import dev.cubism.worldgen.CubeDensityFunctions;
+import dev.cubism.worldgen.SeamClimateSampler;
 import dev.cubism.worldgen.SeamDensity;
 import dev.cubism.worldgen.SeamRandomState;
 import net.minecraft.world.level.biome.Climate;
@@ -20,9 +22,13 @@ public abstract class RandomStateMixin implements SeamRandomState {
 	@Mutable @Shadow @Final private Climate.Sampler sampler;
 
 	@Override
-	public void cubism$enableSeams(SeamLayout layout) {
+	public void cubism$enableSeams(SeamLayout layout, int spawnFaceIndex, int temperature, int humidity) {
 		SeamDensity seams = new SeamDensity(layout);
-		this.router = seams.rewriteRouter(this.router);
+		NoiseRouter rewritten = seams.rewriteRouter(this.router);
+		if (temperature != 0 || humidity != 0) {
+			rewritten = CubeDensityFunctions.withClimateShift(rewritten, temperature, humidity);
+		}
+		this.router = rewritten;
 		Climate.Sampler oldSampler = this.sampler;
 		this.sampler = new Climate.Sampler(
 			this.router.temperature(),
@@ -33,6 +39,7 @@ public abstract class RandomStateMixin implements SeamRandomState {
 			this.router.ridges(),
 			oldSampler.spawnTarget()
 		);
+		((SeamClimateSampler) (Object) this.sampler).cubism$setSpawnFace(layout, spawnFaceIndex);
 		try {
 			Long seed = (Long) Climate.Sampler.class.getMethod("fabric_getSeed").invoke(oldSampler);
 			if (seed != null) {

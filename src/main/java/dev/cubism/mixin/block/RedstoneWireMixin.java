@@ -43,4 +43,13 @@ public abstract class RedstoneWireMixin {
 	private BlockState cubism$cornerAcrossSeam(Level level, BlockPos pos, Operation<BlockState> original) {
 		return SeamContact.wire(level, pos, original.call(level, pos));
 	}
+
+	/** Dust takes power from the dust it joins across a seam. */
+	@WrapOperation(
+		method = "calculateTargetStrength",
+		at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;getBlockState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;")
+	)
+	private BlockState cubism$signalAcrossSeam(Level level, BlockPos pos, Operation<BlockState> original) {
+		return SeamContact.wire(level, pos, original.call(level, pos));
+	}
 }

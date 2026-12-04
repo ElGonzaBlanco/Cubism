@@ -48,7 +48,8 @@ public final class SeamDensity {
 		this.layout = layout;
 		int surfaceNoiseRadius = layout.nether ? layout.radius + layout.openHeight / 2 : layout.radius;
 		this.cubeRule = CubeDensityFunctions.cubeVisitor(
-			layout.centerY, layout.radius, surfaceNoiseRadius, layout.surfaceY, layout.innerBedrockRadius, layout.edgeRounding(), layout.nether
+			layout.centerY, layout.radius, surfaceNoiseRadius, layout.surfaceY, layout.innerBedrockRadius,
+			layout.deepslateDepth, layout.edgeRounding(), layout.land(), layout.nether
 		);
 	}
 
@@ -57,6 +58,8 @@ public final class SeamDensity {
 	}
 
 	public synchronized net.minecraft.world.level.levelgen.NoiseRouter rewriteRouter(net.minecraft.world.level.levelgen.NoiseRouter router) {
+		boolean flat = this.layout.flat() != null;
+		DensityFunction flatDensity = flat ? new FlatDensitySampler(this.layout) : null;
 		return new net.minecraft.world.level.levelgen.NoiseRouter(
 			rewrite(router.barrierNoise()),
 			rewrite(router.fluidLevelFloodednessNoise()),
@@ -68,8 +71,8 @@ public final class SeamDensity {
 			rewrite(router.erosion()),
 			rewrite(router.depth()),
 			rewrite(router.ridges()),
-			rewrite(router.initialDensityWithoutJaggedness()),
-			rewrite(router.finalDensity()),
+			flat ? flatDensity : rewrite(router.initialDensityWithoutJaggedness()),
+			flat ? flatDensity : rewrite(router.finalDensity()),
 			rewrite(router.veinToggle()),
 			rewrite(router.veinRidged()),
 			rewrite(router.veinGap())

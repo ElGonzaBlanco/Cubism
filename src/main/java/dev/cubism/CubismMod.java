@@ -2,6 +2,7 @@ package dev.cubism;
 
 import dev.cubism.core.CoreBlocks;
 import dev.cubism.core.CoreCavern;
+import dev.cubism.cube.CubePlanetMath;
 import dev.cubism.gravity.GravityLock;
 import dev.cubism.loot.ExtraItemSources;
 import dev.cubism.network.CubeNetworking;
@@ -15,6 +16,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.api.ModInitializer;
 import java.util.Comparator;
+import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -44,6 +46,17 @@ public class CubismMod implements ModInitializer {
 		Registries.DIMENSION_TYPE,
 		ResourceLocation.fromNamespaceAndPath(MOD_ID, "cube_overworld")
 	);
+
+	/** The type of a cube overworld whose column reaches down to {@code minY}, see {@link CubePlanetMath#columnMinY}. */
+	public static ResourceKey<DimensionType> cubeOverworldType(int minY) {
+		return minY == CubePlanetMath.COLUMN_MIN_Y
+			? CUBE_OVERWORLD_TYPE
+			: ResourceKey.create(Registries.DIMENSION_TYPE, ResourceLocation.fromNamespaceAndPath(MOD_ID, "cube_overworld_" + -minY));
+	}
+
+	public static boolean isCubeOverworld(Holder<DimensionType> type) {
+		return type.unwrapKey().filter(key -> key.location().getNamespace().equals(MOD_ID) && key.location().getPath().startsWith("cube_overworld")).isPresent();
+	}
 
 	/** Noise settings that make a vanilla noise generator store the cube as six face regions joined by seams. */
 	public static final ResourceKey<NoiseGeneratorSettings> SEAM_SETTINGS = ResourceKey.create(

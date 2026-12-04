@@ -389,6 +389,9 @@ public final class CubeSky {
 		}
 		java.util.Arrays.sort(order, (a, b) -> Double.compare(distance[b], distance[a]));
 
+		RenderSystem.enableDepthTest();
+		RenderSystem.enableCull();
+		RenderSystem.depthMask(true);
 		RenderSystem.enableBlend();
 		RenderSystem.defaultBlendFunc();
 		RenderSystem.setShaderColor(radius, starMax, orbit, planetSkyEnd);
@@ -397,16 +400,31 @@ public final class CubeSky {
 		if (modelOffset != null) {
 			modelOffset.set(SUN);
 		}
-		for (int face : order) {
-			VertexBuffer vb = faces[face];
-			if (vb != null && !vb.isInvalid()) {
-				vb.bind();
-				vb.drawWithShader(modelView, projection, shader);
+		try {
+			for (int face : order) {
+				VertexBuffer vb = faces[face];
+				if (vb != null && !vb.isInvalid()) {
+					vb.bind();
+					vb.drawWithShader(modelView, projection, shader);
+				}
 			}
+		} finally {
+			VertexBuffer.unbind();
+			RenderSystem.resetTextureMatrix();
+			RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+			RenderSystem.depthMask(false);
 		}
-		VertexBuffer.unbind();
-		RenderSystem.resetTextureMatrix();
-		RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+	}
+
+	public static void close() {
+		if (box != null) {
+			box.close();
+			box = null;
+		}
+		if (table != null) {
+			table.close();
+			table = null;
+		}
 	}
 
 	private static VertexBuffer ensureBox() {

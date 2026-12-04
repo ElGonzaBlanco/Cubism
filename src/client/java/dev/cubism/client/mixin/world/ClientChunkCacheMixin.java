@@ -10,6 +10,7 @@ import net.minecraft.network.protocol.game.ClientboundLevelChunkPacketData;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
+import org.jspecify.annotations.Nullable;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -19,6 +20,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -91,10 +93,27 @@ public abstract class ClientChunkCacheMixin {
 	 * in ClientChunkCache after the merge, so its lookup has private access.
 	 */
 	@Unique
+	private static @Nullable MethodHandle cubism$storageHandle;
+
+	@Unique
 	private SeamChunkStorageAccess cubism$storage() {
 		try {
-			Class<?> type = Class.forName("net.minecraft.client.multiplayer.ClientChunkCache$Storage");
-			return (SeamChunkStorageAccess) MethodHandles.lookup().findGetter(ClientChunkCache.class, "storage", type).invoke((ClientChunkCache) (Object) this);
+			MethodHandle handle = cubism$storageHandle;
+			if (handle == null) {
+				Class<?> type = Class.forName("net.minecraft.client.multiplayer.ClientChunkCache$Storage");
+				for (var field : ClientChunkCache.class.getDeclaredFields()) {
+					if (field.getType() == type) {
+						field.setAccessible(true);
+						handle = MethodHandles.lookup().unreflectGetter(field);
+						cubism$storageHandle = handle;
+						break;
+					}
+				}
+				if (handle == null) {
+					throw new NoSuchFieldException("ClientChunkCache.Storage field not found");
+				}
+			}
+			return (SeamChunkStorageAccess) handle.invoke((ClientChunkCache) (Object) this);
 		} catch (Throwable e) {
 			throw new IllegalStateException("Could not read the client chunk storage", e);
 		}

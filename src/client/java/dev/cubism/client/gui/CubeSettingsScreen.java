@@ -3,6 +3,7 @@ package dev.cubism.client.gui;
 import dev.cubism.cube.CubePlanetMath;
 import dev.cubism.worldgen.CubePregen;
 import dev.cubism.worldgen.CubeSettings;
+import dev.cubism.worldgen.FlatLayers;
 import dev.cubism.worldgen.structure.StrongholdPositions;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
@@ -18,6 +19,7 @@ import net.minecraft.util.Mth;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.IntFunction;
@@ -43,43 +45,105 @@ final class CubeSettingsScreen extends Screen {
 	@Override
 	protected void init() {
 		this.layout.addTitleHeader(this.title, this.font);
-		LinearLayout content = this.layout.addToContents(LinearLayout.vertical().spacing(8));
+		LinearLayout content = this.layout.addToContents(LinearLayout.vertical().spacing(6));
 		content.defaultCellSetting().alignHorizontallyCenter();
+		int half = (WIDTH - 8) / 2;
 
-		content.addChild(CycleButton.<Integer>builder(CubeSettingsScreen::sizeName)
+		LinearLayout row1 = content.addChild(LinearLayout.horizontal().spacing(8));
+		row1.addChild(CycleButton.<Integer>builder(CubeSettingsScreen::sizeName)
 			.withValues(sizes(this.settings.diameterChunks()))
 			.withInitialValue(this.settings.diameterChunks())
 			.withTooltip(diameter -> Tooltip.create(Component.translatable(
 				"cubism.customize.size.tooltip", diameter, diameter * 16, StrongholdPositions.count(diameter)
 			)))
-			.create(0, 0, WIDTH, 20, Component.translatable("cubism.customize.size"), (button, diameter) -> {
-				this.update(this.settings.withDiameterChunks(diameter).withPregen(defaultPregen(diameter)));
+			.create(0, 0, half, 20, Component.translatable("cubism.customize.size"), (button, diameter) -> {
+				this.update(this.settings.withDiameter(diameter).withPregen(defaultPregen(diameter)).clampEdgeRounding());
 				this.pregenButton.setValue(this.settings.pregen());
 			}));
-		content.addChild(slider(
-			CubeSettings.MIN_CLIMATE_SHIFT, CubeSettings.MAX_CLIMATE_SHIFT, this.settings.temperature(),
+		row1.addChild(CycleButton.<CubeSettings.ClimateMode>builder(
+				mode -> Component.translatable("cubism.customize.climate.mode." + mode.getSerializedName())
+			)
+			.withValues(CubeSettings.ClimateMode.values())
+			.withInitialValue(this.settings.climate())
+			.create(0, 0, half, 20, Component.translatable("cubism.customize.climate"), (button, mode) -> this.update(this.settings.withClimate(mode))));
+
+		LinearLayout row2 = content.addChild(LinearLayout.horizontal().spacing(8));
+		row2.addChild(slider(
+			half, CubeSettings.MIN_CLIMATE_SHIFT, CubeSettings.MAX_CLIMATE_SHIFT, this.settings.temperature(),
 			shift -> climateText("cubism.customize.temperature", shift), shift -> this.update(this.settings.withTemperature(shift))
 		));
-		content.addChild(slider(
-			CubeSettings.MIN_CLIMATE_SHIFT, CubeSettings.MAX_CLIMATE_SHIFT, this.settings.humidity(),
+		row2.addChild(slider(
+			half, CubeSettings.MIN_CLIMATE_SHIFT, CubeSettings.MAX_CLIMATE_SHIFT, this.settings.humidity(),
 			shift -> climateText("cubism.customize.humidity", shift), shift -> this.update(this.settings.withHumidity(shift))
 		));
-		this.pregenButton = content.addChild(CycleButton.<CubeSettings.Pregen>builder(
-				pregen -> Component.translatable("cubism.customize.pregen." + pregen.getSerializedName())
-			)
-			.withValues(CubeSettings.Pregen.values())
-			.withInitialValue(this.settings.pregen())
-			.create(0, 0, WIDTH, 20, Component.translatable("cubism.customize.pregen"), (button, pregen) -> this.update(this.settings.withPregen(pregen))));
-		this.pregenLabel = content.addChild(new StringWidget(WIDTH, 12, Component.empty(), this.font));
-		content.addChild(CycleButton.onOffBuilder(this.settings.extraItemSources())
-			.withTooltip(value -> Tooltip.create(Component.translatable("cubism.customize.extra_item_sources.tooltip")))
-			.create(0, 0, WIDTH, 20, Component.translatable("cubism.customize.extra_item_sources"), (button, value) -> this.update(this.settings.withExtraItemSources(value))));
-		AbstractSliderButton rounding = content.addChild(slider(
-			CubePlanetMath.MIN_EDGE_ROUNDING, CubePlanetMath.MAX_EDGE_ROUNDING, this.settings.edgeRounding(),
+
+		LinearLayout row3 = content.addChild(LinearLayout.horizontal().spacing(8));
+		row3.addChild(slider(
+			half, CubeSettings.MIN_CLIMATE_SHIFT, CubeSettings.MAX_CLIMATE_SHIFT, this.settings.land(),
+			shift -> climateText("cubism.customize.land", shift), shift -> this.update(this.settings.withLand(shift))
+		));
+		AbstractSliderButton rounding = row3.addChild(slider(
+			half, CubePlanetMath.MIN_EDGE_ROUNDING, CubePlanetMath.MAX_EDGE_ROUNDING, this.settings.edgeRounding(),
 			blocks -> Component.translatable("cubism.customize.edge_rounding", blocks),
 			blocks -> this.update(this.settings.withEdgeRounding(blocks))
 		));
 		rounding.setTooltip(Tooltip.create(Component.translatable("cubism.customize.edge_rounding.tooltip")));
+
+		LinearLayout row4 = content.addChild(LinearLayout.horizontal().spacing(8));
+		row4.addChild(slider(
+			half, 1, CubePlanetMath.MAX_CRUST_DEPTH - 1, this.settings.deepslateDepth(),
+			blocks -> Component.translatable("cubism.customize.deepslate_depth", blocks),
+			blocks -> this.update(this.settings.withLayerDepths(blocks, Math.max(blocks + 1, this.settings.coreDepth())))
+		));
+		row4.addChild(slider(
+			half, 2, CubePlanetMath.MAX_CRUST_DEPTH, this.settings.coreDepth(),
+			blocks -> Component.translatable("cubism.customize.core_depth", blocks),
+			blocks -> this.update(this.settings.withLayerDepths(Math.min(this.settings.deepslateDepth(), blocks - 1), blocks))
+		));
+
+		LinearLayout row5 = content.addChild(LinearLayout.horizontal().spacing(8));
+		this.pregenButton = row5.addChild(CycleButton.<CubeSettings.Pregen>builder(
+				pregen -> Component.translatable("cubism.customize.pregen." + pregen.getSerializedName())
+			)
+			.withValues(CubeSettings.Pregen.values())
+			.withInitialValue(this.settings.pregen())
+			.create(0, 0, half, 20, Component.translatable("cubism.customize.pregen"), (button, pregen) -> this.update(this.settings.withPregen(pregen))));
+		row5.addChild(CycleButton.onOffBuilder(this.settings.extraItemSources())
+			.withTooltip(value -> Tooltip.create(Component.translatable("cubism.customize.extra_item_sources.tooltip")))
+			.create(0, 0, half, 20, Component.translatable("cubism.customize.extra_item_sources"), (button, value) -> this.update(this.settings.withExtraItemSources(value))));
+
+		LinearLayout row6 = content.addChild(LinearLayout.horizontal().spacing(4));
+		BandButton[] bandButtons = new BandButton[3];
+		int bandW = (WIDTH - 80 - 12) / 3;
+		row6.addChild(CycleButton.onOffBuilder(this.settings.flat().isPresent())
+			.create(0, 0, 80, 20, Component.translatable("cubism.customize.flat"), (button, on) -> {
+				FlatLayers flat = on ? this.settings.flat().orElse(FlatLayers.DEFAULT) : null;
+				this.update(this.settings.withFlat(Optional.ofNullable(flat)));
+				for (int b = 0; b < 3; b++) {
+					bandButtons[b].active = on;
+					bandButtons[b].show((flat != null ? flat : FlatLayers.DEFAULT).band(b));
+				}
+			}));
+		for (int b = 0; b < 3; b++) {
+			int band = b;
+			FlatLayers currentFlat = this.settings.flat().orElse(FlatLayers.DEFAULT);
+			bandButtons[b] = row6.addChild(new BandButton(Component.translatable("cubism.customize.flat.band." + band), () -> {
+				FlatLayers layers = this.settings.flat().orElse(FlatLayers.DEFAULT);
+				this.minecraft.setScreen(new BlockPickerScreen(
+					this, Component.translatable("cubism.customize.flat.band." + band), layers.band(band),
+					picked -> {
+						FlatLayers next = layers.withBand(band, picked);
+						this.update(this.settings.withFlat(Optional.of(next)));
+						bandButtons[band].show(picked);
+					}
+				));
+			}));
+			bandButtons[b].setWidth(bandW);
+			bandButtons[b].active = this.settings.flat().isPresent();
+			bandButtons[b].show(currentFlat.band(b));
+		}
+
+		this.pregenLabel = content.addChild(new StringWidget(WIDTH, 12, Component.empty(), this.font));
 		this.update(this.settings);
 
 		LinearLayout footer = this.layout.addToFooter(LinearLayout.horizontal().spacing(8));
@@ -121,15 +185,15 @@ final class CubeSettingsScreen extends Screen {
 
 	/** A whole small cube generates in moments. On a larger cube, the spawn face alone shows the planet sooner. */
 	private static CubeSettings.Pregen defaultPregen(int diameter) {
-		return diameter <= SIZES[1] ? CubeSettings.Pregen.WHOLE_CUBE : CubeSettings.Pregen.SPAWN_FACE;
+		return diameter <= SIZES[1] ? CubeSettings.Pregen.CUBE : CubeSettings.Pregen.SPAWN_FACE;
 	}
 
 	private static Component climateText(String key, int shift) {
 		return Component.translatable(key, shift == 0 ? Component.translatable("cubism.customize.climate.normal") : Component.literal(String.format("%+d%%", shift)));
 	}
 
-	private static AbstractSliderButton slider(int min, int max, int initial, IntFunction<Component> text, IntConsumer onChange) {
-		return new AbstractSliderButton(0, 0, WIDTH, 20, text.apply(initial), (double) (initial - min) / (max - min)) {
+	private static AbstractSliderButton slider(int width, int min, int max, int initial, IntFunction<Component> text, IntConsumer onChange) {
+		return new AbstractSliderButton(0, 0, width, 20, text.apply(initial), (double) (initial - min) / (max - min)) {
 			private int current = initial;
 
 			@Override

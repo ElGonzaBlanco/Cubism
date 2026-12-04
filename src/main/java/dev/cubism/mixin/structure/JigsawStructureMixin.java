@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import dev.cubism.CubismMod;
 import dev.cubism.cube.SeamLayout;
+import dev.cubism.worldgen.VanillaHeights;
 import net.minecraft.core.QuartPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.util.RandomSource;
@@ -36,6 +37,16 @@ public abstract class JigsawStructureMixin {
 		HeightProvider provider, RandomSource random, WorldGenerationContext heights, Operation<Integer> original,
 		@Local(argsOnly = true) Structure.GenerationContext context
 	) {
+		if (((JigsawStructureAccessor) this).cubism$projectStartToHeightmap().isPresent()) {
+			VanillaHeights vanilla = (VanillaHeights) heights;
+			SeamLayout layout = vanilla.cubism$layout();
+			vanilla.cubism$setLayout(null);
+			try {
+				return original.call(provider, random, heights);
+			} finally {
+				vanilla.cubism$setLayout(layout);
+			}
+		}
 		int height = original.call(provider, random, heights);
 		if (SeamLayout.of(context.chunkGenerator()) == null
 			|| !context.registryAccess().registryOrThrow(Registries.STRUCTURE).getResourceKey((Structure) (Object) this).filter(BuiltinStructures.ANCIENT_CITY::equals).isPresent()) {

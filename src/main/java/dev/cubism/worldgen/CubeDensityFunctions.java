@@ -50,8 +50,10 @@ public final class CubeDensityFunctions {
 		return hundredths == 0 ? function : DensityFunctions.add(function, DensityFunctions.constant(hundredths / 100.0));
 	}
 
-	public static NoiseRouter rewriteRouter(NoiseRouter router, int centerY, int radiusBlocks, int surfaceY, int innerBedrockRadius, int rounding) {
-		DensityFunction.Visitor rule = cubeVisitor(centerY, radiusBlocks, radiusBlocks, surfaceY, innerBedrockRadius, rounding, false);
+	public static NoiseRouter rewriteRouter(
+		NoiseRouter router, int centerY, int radiusBlocks, int surfaceY, int innerBedrockRadius, int deepslateDepth, int rounding, int land
+	) {
+		DensityFunction.Visitor rule = cubeVisitor(centerY, radiusBlocks, radiusBlocks, surfaceY, innerBedrockRadius, deepslateDepth, rounding, land, false);
 		return router.mapAll(rule);
 	}
 
@@ -59,7 +61,7 @@ public final class CubeDensityFunctions {
 	 * Rewrites a density function to work on the cube in world coordinates. The visitor memoizes and is not thread-safe.
 	 */
 	public static DensityFunction.Visitor cubeVisitor(
-		int centerY, int radiusBlocks, int surfaceNoiseRadius, int surfaceY, int innerBedrockRadius, int rounding, boolean squareFloor
+		int centerY, int radiusBlocks, int surfaceNoiseRadius, int surfaceY, int innerBedrockRadius, int deepslateDepth, int rounding, int land, boolean squareFloor
 	) {
 		Map<DensityFunction, DensityFunction> memo = new IdentityHashMap<>();
 		return new DensityFunction.Visitor() {
@@ -92,13 +94,17 @@ public final class CubeDensityFunctions {
 				if (fn instanceof DensityFunctions.ShiftedNoise sn && sn.yScale() == 0.0) {
 					DensityFunction rawShiftX = unwrapReferences(sn.shiftX());
 					DensityFunction rawShiftY = unwrapReferences(sn.shiftY());
-					if (rawShiftX instanceof DensityFunctions.ShiftA sa && rawShiftY.minValue() == rawShiftY.maxValue()) {
-						autoShiftYNoise = sa.offsetNoise();
+					if (rawShiftY.minValue() == rawShiftY.maxValue()) {
+						if (rawShiftX instanceof CubeShiftNoiseFunction csn && csn.axis() == ShiftAxis.X) {
+							autoShiftYNoise = csn.offsetNoise();
+						} else if (rawShiftX instanceof DensityFunctions.ShiftA sa) {
+							autoShiftYNoise = sa.offsetNoise();
+						}
 					}
 				}
 
 				DensityFunction transformed = transformNode(
-					fn, autoShiftYNoise, centerY, radiusBlocks, surfaceNoiseRadius, surfaceY, innerBedrockRadius, rounding, squareFloor
+					fn, autoShiftYNoise, centerY, radiusBlocks, surfaceNoiseRadius, surfaceY, innerBedrockRadius, deepslateDepth, rounding, land, squareFloor
 				);
 				memo.put(fn, transformed);
 				return transformed;
@@ -122,7 +128,9 @@ public final class CubeDensityFunctions {
 		int surfaceNoiseRadius,
 		int surfaceY,
 		int innerBedrockRadius,
+		int deepslateDepth,
 		int rounding,
+		int land,
 		boolean squareFloor
 	) {
 		if (fn instanceof DensityFunctions.ShiftedNoise sn && sn.yScale() == 0.0) {
@@ -139,6 +147,7 @@ public final class CubeDensityFunctions {
 				centerY,
 				surfaceNoiseRadius,
 				rounding,
+				land,
 				sn.minValue(),
 				sn.maxValue()
 			);
@@ -155,6 +164,7 @@ public final class CubeDensityFunctions {
 				centerY,
 				surfaceNoiseRadius,
 				rounding,
+				land,
 				nf.minValue(),
 				nf.maxValue()
 			);
@@ -170,6 +180,25 @@ public final class CubeDensityFunctions {
 			return new CubeShiftNoiseFunction(s.offsetNoise(), ShiftAxis.X, centerY, surfaceNoiseRadius, rounding);
 		}
 
+		// The bottom slide fades density to a solid constant; over a core cavern patch it fades to air instead.
+		if (fn instanceof DensityFunctions.TwoArgumentSimpleFunction outerAdd
+			&& outerAdd.type() == DensityFunctions.TwoArgumentSimpleFunction.Type.ADD
+			&& outerAdd.argument1() instanceof DensityFunctions.Constant solid
+			&& outerAdd.argument2() instanceof DensityFunctions.TwoArgumentSimpleFunction mul
+			&& mul.type() == DensityFunctions.TwoArgumentSimpleFunction.Type.MUL
+			&& mul.argument1() instanceof CubeRadialGradientFunction slide
+			&& slide.fromCoordinate() == -64 && slide.toCoordinate() == -40
+			&& mul.argument2() instanceof DensityFunctions.TwoArgumentSimpleFunction innerAdd
+			&& innerAdd.type() == DensityFunctions.TwoArgumentSimpleFunction.Type.ADD
+			&& innerAdd.argument1() instanceof DensityFunctions.Constant negSolid
+			&& Math.abs(solid.value() + negSolid.value()) < 1.0E-6) {
+			CubeCoreFloorFunction floor = new CubeCoreFloorFunction(solid.value(), centerY, innerBedrockRadius + CoreCavern.BEDROCK_TOP);
+			return DensityFunctions.add(
+				floor,
+				DensityFunctions.mul(slide, DensityFunctions.add(DensityFunctions.mul(DensityFunctions.constant(-1.0), floor), innerAdd.argument2()))
+			);
+		}
+
 		if (fn instanceof DensityFunctions.YClampedGradient gf) {
 			return new CubeRadialGradientFunction(
 				gf.fromY(),
@@ -180,6 +209,7 @@ public final class CubeDensityFunctions {
 				radiusBlocks,
 				surfaceY,
 				innerBedrockRadius,
+				deepslateDepth,
 				rounding,
 				squareFloor && Math.max(gf.fromY(), gf.toY()) <= SQUARE_FLOOR_TOP,
 				gf.minValue(),
@@ -210,6 +240,7 @@ public final class CubeDensityFunctions {
 		int centerY,
 		int radiusBlocks,
 		int rounding,
+		int land,
 		double minVal,
 		double maxVal
 	) implements DensityFunction {
@@ -222,7 +253,7 @@ public final class CubeDensityFunctions {
 			double nz = surface[2] * this.scale + this.shiftZ.compute(ctx);
 			double value = this.noise.getValue(nx, ny, nz);
 			boolean continentalness = this.noise.noiseData().is(Noises.CONTINENTALNESS) || this.noise.noiseData().is(Noises.CONTINENTALNESS_LARGE);
-			return continentalness ? value + edgeLandBias(surface, this.radiusBlocks, this.rounding) : value;
+			return continentalness ? CubeDensityFunctions.land(value, this.land) + edgeLandBias(surface, this.radiusBlocks, this.rounding) : value;
 		}
 
 		@Override
@@ -236,7 +267,7 @@ public final class CubeDensityFunctions {
 			DensityFunction ny = this.shiftY.mapAll(visitor);
 			DensityFunction nz = this.shiftZ.mapAll(visitor);
 			return visitor.apply(new CubeSurfaceNoiseFunction(
-				visitor.visitNoise(this.noise), this.scale, nx, ny, nz, this.centerY, this.radiusBlocks, this.rounding, this.minVal, this.maxVal
+				visitor.visitNoise(this.noise), this.scale, nx, ny, nz, this.centerY, this.radiusBlocks, this.rounding, this.land, this.minVal, this.maxVal
 			));
 		}
 
@@ -254,6 +285,22 @@ public final class CubeDensityFunctions {
 		public KeyDispatchDataCodec<? extends DensityFunction> codec() {
 			return DensityFunctions.ShiftedNoise.CODEC;
 		}
+	}
+
+	private static final double ALL_SEA_CENTER = -0.62;
+	private static final double ALL_SEA_TOP = -0.22;
+	private static final double ALL_LAND_CENTER = 0.5;
+	private static final double ALL_LAND_BOTTOM = 0.05;
+	private static final double END_VARIATION = 0.4;
+
+	public static double land(double value, int land) {
+		if (land == 0) {
+			return value;
+		}
+		double end = land < 0
+			? Math.min(ALL_SEA_TOP, value * END_VARIATION + ALL_SEA_CENTER)
+			: Math.max(ALL_LAND_BOTTOM, value * END_VARIATION + ALL_LAND_CENTER);
+		return Mth.lerp(Math.abs(land) / 100.0, value, end);
 	}
 
 	private static final float EDGE_LAND_BIAS = 0.0f;
@@ -371,6 +418,7 @@ public final class CubeDensityFunctions {
 		int radiusBlocks,
 		int surfaceY,
 		int innerBedrockRadius,
+		int deepslateDepth,
 		int rounding,
 		boolean squareFloor,
 		double minVal,
@@ -381,15 +429,10 @@ public final class CubeDensityFunctions {
 			double height = this.squareFloor
 				? squareCubeDistance(ctx.blockX(), ctx.blockY() - this.centerY, ctx.blockZ(), this.radiusBlocks)
 				: CubePlanetMath.roundedCubeDistance(ctx.blockX(), ctx.blockY() - this.centerY, ctx.blockZ(), this.radiusBlocks, this.rounding);
-			double vanillaY;
-			double invCrust = 128.0 / Math.max(1, this.radiusBlocks - this.innerBedrockRadius);
-			if (height >= 0.0) {
-				vanillaY = this.surfaceY + height;
-			} else if (height <= this.innerBedrockRadius - this.radiusBlocks) {
-				vanillaY = this.surfaceY - 128.0;
-			} else {
-				vanillaY = this.surfaceY + height * invCrust;
-			}
+			int core = this.radiusBlocks - this.innerBedrockRadius;
+			double vanillaY = height >= 0.0 ? this.surfaceY + height
+				: height <= -core ? this.surfaceY - 128.0
+				: this.surfaceY - CubePlanetMath.vanillaDepth((float) -height, this.deepslateDepth, core);
 			double t = Mth.clamp((vanillaY - this.fromCoordinate) / (double) (this.toCoordinate - this.fromCoordinate), 0.0, 1.0);
 			return this.fromValue + t * (this.toValue - this.fromValue);
 		}

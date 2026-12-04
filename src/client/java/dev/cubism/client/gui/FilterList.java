@@ -11,12 +11,15 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
 import java.util.function.ToIntFunction;
 
@@ -42,6 +45,11 @@ final class FilterList<T> extends ObjectSelectionList<FilterList<T>.Row> {
 	private @Nullable ToDoubleFunction<T> rates;
 	private @Nullable Consumer<T> markAction;
 	private @Nullable T highlighted;
+	private @Nullable Set<T> edited;
+	private Predicate<T> editable = item -> true;
+	private Runnable onEdit = () -> {};
+	private @Nullable Function<T, Component> ids;
+	private boolean disabled;
 
 	/**
 	 * The list adds and removes items of {@code required} as the player checks them, then calls {@code onChange}.
@@ -83,6 +91,28 @@ final class FilterList<T> extends ObjectSelectionList<FilterList<T>.Row> {
 		this.markAction = markAction;
 	}
 
+	void setIds(Function<T, Component> ids) {
+		this.ids = ids;
+	}
+
+	void addFixed(T item) {
+		this.addEntry(new Row(item, true));
+	}
+
+	void setDisabled(boolean disabled) {
+		this.disabled = disabled;
+	}
+
+	void edit(@Nullable Set<T> set, Predicate<T> editable, Runnable onEdit) {
+		this.edited = set;
+		this.editable = editable;
+		this.onEdit = onEdit;
+	}
+
+	private Set<T> checked() {
+		return this.edited != null ? this.edited : this.required;
+	}
+
 	/** The item whose mark shows an outline, or null. */
 	void setHighlighted(@Nullable T highlighted) {
 		this.highlighted = highlighted;
@@ -112,7 +142,10 @@ final class FilterList<T> extends ObjectSelectionList<FilterList<T>.Row> {
 		@Override
 		public void render(GuiGraphics graphics, int index, int top, int left, int width, int height, int mouseX, int mouseY, boolean hovered, float a) {
 			Font font = FilterList.this.minecraft.font;
-			graphics.drawString(font, FilterList.this.title.copy().withStyle(ChatFormatting.UNDERLINE), left, top + 4, PRESENT_COLOR);
+			graphics.drawString(
+				font, FilterList.this.title.copy().withStyle(ChatFormatting.UNDERLINE), left, top + 4,
+				FilterList.this.disabled ? ABSENT_COLOR : PRESENT_COLOR
+			);
 		}
 
 		@Override
@@ -134,19 +167,37 @@ final class FilterList<T> extends ObjectSelectionList<FilterList<T>.Row> {
 	class Row extends ObjectSelectionList.Entry<Row> {
 		private final @Nullable T item;
 		private final Component name;
+		private final boolean fixed;
 		/** The left edge of the mark of the last frame, or -1 when the row shows none. */
 		private int markX = -1;
 
 		Row(@Nullable T item) {
+			this(item, false);
+		}
+
+		Row(@Nullable T item, boolean fixed) {
 			this.item = item;
+			this.fixed = fixed;
 			this.name = item == null ? Component.empty() : FilterList.this.names.apply(item);
 		}
 
+		private boolean editable() {
+			return !this.fixed && !FilterList.this.disabled && (FilterList.this.edited == null || FilterList.this.editable.test(this.item));
+		}
+
 		private void toggle() {
-			if (!FilterList.this.required.remove(this.item)) {
-				FilterList.this.required.add(this.item);
+			if (!this.editable()) {
+				return;
 			}
-			FilterList.this.onChange.run();
+			Set<T> set = FilterList.this.checked();
+			if (!set.remove(this.item)) {
+				set.add(this.item);
+			}
+			if (FilterList.this.edited != null) {
+				FilterList.this.onEdit.run();
+			} else {
+				FilterList.this.onChange.run();
+			}
 		}
 
 		@Override
@@ -155,9 +206,13 @@ final class FilterList<T> extends ObjectSelectionList<FilterList<T>.Row> {
 			int box = Checkbox.getBoxSize(font);
 			int x = left;
 			int y = top + height / 2;
-			graphics.blitSprite(
-				FilterList.this.required.contains(this.item) ? CHECKBOX_SELECTED : CHECKBOX, x, y - box / 2, box, box
-			);
+			boolean editable = this.editable();
+			boolean checked = this.fixed || FilterList.this.checked().contains(this.item);
+			if (editable || this.fixed) {
+				graphics.blitSprite(checked ? CHECKBOX_SELECTED : CHECKBOX, x, y - box / 2, box, box);
+			} else {
+				graphics.fill(x, y - box / 2, x + box, y + box / 2, 0x40808080);
+			}
 			x += box + 4;
 			ToIntFunction<T> swatches = FilterList.this.swatches;
 			if (swatches != null) {
@@ -171,7 +226,7 @@ final class FilterList<T> extends ObjectSelectionList<FilterList<T>.Row> {
 			String rate = null;
 			double share = -1.0;
 			ToDoubleFunction<T> rates = FilterList.this.rates;
-			if (rates != null && FilterList.this.required.contains(this.item)) {
+			if (rates != null && FilterList.this.edited == null && !this.fixed && FilterList.this.required.contains(this.item)) {
 				share = rates.applyAsDouble(this.item);
 				if (share >= 0.0) {
 					rate = share == 0.0 ? "0%" : share < 0.01 ? String.format(Locale.ROOT, "%.1f%%", share * 100.0) : String.format(Locale.ROOT, "%.0f%%", share * 100.0);
@@ -179,21 +234,32 @@ final class FilterList<T> extends ObjectSelectionList<FilterList<T>.Row> {
 				}
 			}
 			String shown = fit(font, this.name.getString(), right - x);
-			graphics.drawString(font, shown, x, y - 4, present == null || has ? PRESENT_COLOR : ABSENT_COLOR);
+			int color = !editable && !this.fixed || FilterList.this.disabled ? ABSENT_COLOR : (present == null || has ? PRESENT_COLOR : ABSENT_COLOR);
+			graphics.drawString(font, shown, x, y - 4, color);
 			if (rate != null) {
 				graphics.drawString(font, rate, right + 4, y - 4, share == 0.0 ? NO_HITS_COLOR : RATE_COLOR);
 				right += font.width(rate) + 4;
 			}
-			this.markX = has ? right + 2 : -1;
-			if (has) {
+			this.markX = has && !FilterList.this.disabled ? right + 2 : -1;
+			if (this.markX >= 0) {
 				if (this.item != null && this.item.equals(FilterList.this.highlighted)) {
 					graphics.fill(right + 1, y - 3, right + 7, y + 3, PRESENT_COLOR);
 				}
 				graphics.fill(right + 2, y - 2, right + 6, y + 2, HAS_MARK_COLOR);
 			}
-			// A name cut short to fit the column shows in full on hover.
-			if (hovered && !shown.equals(this.name.getString())) {
-				FilterList.this.minecraft.screen.setTooltipForNextRenderPass(this.name);
+			if (hovered && this.item != null) {
+				Function<T, Component> ids = FilterList.this.ids;
+				List<Component> lines = new ArrayList<>();
+				if (!shown.equals(this.name.getString())) {
+					lines.add(this.name);
+				}
+				if (ids != null) {
+					lines.add(ids.apply(this.item).copy().withStyle(ChatFormatting.DARK_GRAY));
+				}
+				if (!lines.isEmpty()) {
+					Component tip = lines.size() == 1 ? lines.getFirst() : lines.get(0).copy().append("\n").append(lines.get(1));
+					FilterList.this.minecraft.screen.setTooltipForNextRenderPass(tip);
+				}
 			}
 		}
 

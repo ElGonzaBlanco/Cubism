@@ -29,6 +29,7 @@
 		"render.EntityRenderDispatcherMixin",
 		"render.EntityRendererMixin",
 		"render.GameRendererMixin",
+		"render.IndigoAoCalculatorMixin",
 		"render.LevelRendererMixin",
 		"render.ItemPickupParticleMixin",
 		"render.ParticleEngineMixin",

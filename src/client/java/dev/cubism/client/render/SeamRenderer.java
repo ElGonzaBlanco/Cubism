@@ -7,6 +7,7 @@ import dev.cubism.client.SeamClient;
 import dev.cubism.client.debug.LoadTraceClient;
 import dev.cubism.cube.SeamLayout;
 import dev.cubism.seam.SeamInteraction;
+import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongIterator;
@@ -43,8 +44,10 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -65,10 +68,28 @@ public final class SeamRenderer {
 	private static final Long2ObjectMap<SeamSection> handover = new Long2ObjectOpenHashMap<>();
 	private static final Long2ObjectMap<SeamSection> adopted = new Long2ObjectOpenHashMap<>();
 	private static final int KEEP_FRAMES = 200;
+	// shortcut: pooled SeamSections capped at 4096, raise if view distance > 32
+	private static final int MAX_POOL_SIZE = 4096;
+	private static final Deque<SeamSection> sectionPool = new ArrayDeque<>();
 	private static int frame;
 	private static int lastCameraFace = -1;
+	private static int bridgingCleanedFrame = -1;
+	private static int cullFrame = -1;
+	private static @Nullable Frustum cullFrustum;
 	private static final Map<SectionRenderDispatcher.RenderSection, Integer> bridging = new IdentityHashMap<>();
+	private static final ObjectArrayList<SectionRenderDispatcher.RenderSection> savedVisible = new ObjectArrayList<>();
+	private static final List<SeamSection> touchedSections = new ArrayList<>();
+	@SuppressWarnings("unchecked")
+	private static final List<SeamSection>[] faceVisible = new List[SeamLayout.FACES.length];
+	private static final @Nullable FaceTransform[] faceTransforms = new FaceTransform[SeamLayout.FACES.length];
+	private static final Long2ByteOpenHashMap chunkMissingCache = new Long2ByteOpenHashMap();
 	private static @Nullable SectionRenderDispatcher dispatcher;
+
+	static {
+		for (int i = 0; i < faceVisible.length; i++) {
+			faceVisible[i] = new ArrayList<>();
+		}
+	}
 
 	/**
 	 * The section position each compiled mesh was made for. Weak keys, so a mesh leaves the map when it is released.
@@ -210,7 +231,7 @@ public final class SeamRenderer {
 		for (long node : sectionNodes(pos.x, pos.z)) {
 			SeamSection section = sections.remove(node);
 			if (section != null) {
-				section.reset();
+				recycle(section);
 				dirtySections.remove(node);
 			}
 		}
@@ -242,14 +263,15 @@ public final class SeamRenderer {
 			}
 			dirtySections.remove(node);
 			SectionRenderDispatcher.RenderSection target = viewArea == null ? null : viewArea.getRenderSectionAt(section.storageOrigin);
-			if (section.getCompiled() == SectionRenderDispatcher.CompiledSection.UNCOMPILED) {
+			SectionRenderDispatcher.CompiledSection compiled = section.getCompiled();
+			if (compiled == SectionRenderDispatcher.CompiledSection.UNCOMPILED || compiled.hasNoRenderableLayers()) {
 				LoadTraceClient.count("toVanilla.noMesh");
-				section.reset();
+				recycle(section);
 			} else if (target != null && SectionPos.asLong(target.getOrigin()) == node && target.getCompiled() == SectionRenderDispatcher.CompiledSection.UNCOMPILED) {
 				LoadTraceClient.count("toVanilla.meshMoved");
 				moveMesh(section, target);
 				bridging.put(target, frame);
-				section.reset();
+				recycle(section);
 			} else {
 				LoadTraceClient.count("toVanilla.meshKept");
 				keep(handover, node, section);
@@ -272,12 +294,14 @@ public final class SeamRenderer {
 			long node = SectionPos.asLong(pos.x, y, pos.z);
 			BlockPos origin = SectionPos.of(node).origin();
 			SectionRenderDispatcher.RenderSection section = viewArea.getRenderSectionAt(origin);
-			if (section != null && SectionPos.asLong(section.getOrigin()) == node
-				&& section.getCompiled() != SectionRenderDispatcher.CompiledSection.UNCOMPILED && !sections.containsKey(node)) {
-				SeamSection holder = new SeamSection(current, origin);
-				LoadTraceClient.count("toSeam.meshAdopted");
-				moveMesh(section, holder);
-				keep(adopted, node, holder);
+			if (section != null && SectionPos.asLong(section.getOrigin()) == node && !sections.containsKey(node)) {
+				SectionRenderDispatcher.CompiledSection compiled = section.getCompiled();
+				if (compiled != SectionRenderDispatcher.CompiledSection.UNCOMPILED && !compiled.hasNoRenderableLayers()) {
+					SeamSection holder = allocSeamSection(current, origin);
+					LoadTraceClient.count("toSeam.meshAdopted");
+					moveMesh(section, holder);
+					keep(adopted, node, holder);
+				}
 			}
 		}
 	}
@@ -300,7 +324,11 @@ public final class SeamRenderer {
 
 	public static void onVanillaSectionMoving(SectionRenderDispatcher.RenderSection section, long newNode) {
 		SeamLayout layout = SeamClient.layout;
-		if (layout == null || section instanceof SeamSection || section.getCompiled() == SectionRenderDispatcher.CompiledSection.UNCOMPILED) {
+		if (layout == null || section instanceof SeamSection) {
+			return;
+		}
+		SectionRenderDispatcher.CompiledSection compiled = section.getCompiled();
+		if (compiled == SectionRenderDispatcher.CompiledSection.UNCOMPILED || compiled.hasNoRenderableLayers()) {
 			return;
 		}
 		BlockPos oldOrigin = section.getOrigin();
@@ -322,7 +350,7 @@ public final class SeamRenderer {
 			return;
 		}
 		LoadTraceClient.count("vanillaMoving.meshAdopted");
-		SeamSection holder = new SeamSection(current, oldOrigin);
+		SeamSection holder = allocSeamSection(current, oldOrigin);
 		moveMesh(section, holder);
 		keep(adopted, oldNode, holder);
 	}
@@ -338,7 +366,7 @@ public final class SeamRenderer {
 				moveMesh(kept, section);
 				bridging.put(section, frame);
 			}
-			kept.reset();
+			recycle(kept);
 		}
 	}
 
@@ -358,7 +386,7 @@ public final class SeamRenderer {
 		section.keptSince = frame;
 		SeamSection previous = store.put(node, section);
 		if (previous != null && previous != section) {
-			previous.reset();
+			recycle(previous);
 		}
 	}
 
@@ -369,7 +397,11 @@ public final class SeamRenderer {
 				SeamSection section = iterator.next();
 				if (all || frame - section.keptSince > KEEP_FRAMES) {
 					LoadTraceClient.count(all ? "released.all" : "released.timeout");
-					section.reset();
+					if (all) {
+						section.releaseBuffers();
+					} else {
+						recycle(section);
+					}
 					iterator.remove();
 				}
 			}
@@ -404,14 +436,24 @@ public final class SeamRenderer {
 
 	public static void reset() {
 		for (SeamSection section : sections.values()) {
-			section.reset();
+			section.releaseBuffers();
 		}
 		sections.clear();
 		dirtySections.clear();
 		releaseKept(true);
+		for (SeamSection pooled : sectionPool) {
+			pooled.releaseBuffers();
+		}
+		sectionPool.clear();
 		bridging.clear();
 		pendingChunks.clear();
 		pendingChunks.addAll(chunks);
+		cullFrame = -1;
+		cullFrustum = null;
+		chunkMissingCache.clear();
+		for (List<SeamSection> list : faceVisible) {
+			list.clear();
+		}
 		dispatcher = null;
 	}
 
@@ -472,60 +514,110 @@ public final class SeamRenderer {
 		Vec3 cameraPos = new Vec3(camX, camY, camZ);
 		BlockPos cameraBlock = BlockPos.containing(cameraPos);
 		int cameraFace = layout.regionOfX(cameraBlock.getX());
-		List<SectionRenderDispatcher.RenderSection> vanillaVisible = new ArrayList<>(visible);
-		if (!bridging.isEmpty()) {
-			for (SectionRenderDispatcher.RenderSection section : vanillaVisible) {
-				bridging.remove(section);
+		savedVisible.clear();
+		savedVisible.addAll(visible);
+		if (!bridging.isEmpty() && bridgingCleanedFrame != frame) {
+			bridgingCleanedFrame = frame;
+			for (int i = 0; i < savedVisible.size(); i++) {
+				bridging.remove(savedVisible.get(i));
 			}
 			bridging.entrySet().removeIf(entry -> frame - entry.getValue() > KEEP_FRAMES
 				|| layout.regionOfX(entry.getKey().getOrigin().getX()) != cameraFace);
 		}
-		List<SeamSection> touched = new ArrayList<>();
+		if (cullFrame != frame || cullFrustum != frustum) {
+			cullFrame = frame;
+			cullFrustum = frustum;
+			cullSeamSections(level, layout, frustum, cameraPos, cameraBlock, cameraFace);
+		}
+		touchedSections.clear();
 		try {
 			for (int face = 0; face < SeamLayout.FACES.length; face++) {
-				int[] shown = layout.motion(face, cameraFace);
-				if (shown[4] == -1 && !SeamClient.seesOpposite(layout, cameraPos, Minecraft.getInstance().options.getEffectiveRenderDistance() * 16.0)
-					|| SeamClient.faceHidden(layout, cameraPos, face)) {
+				FaceTransform transform = faceTransforms[face];
+				if (transform == null) {
+					continue;
+				}
+				List<SeamSection> culled = faceVisible[face];
+				if (culled.isEmpty() && (face != cameraFace || bridging.isEmpty())) {
 					continue;
 				}
 				visible.clear();
-				FaceTransform transform = FaceTransform.of(layout, cameraFace, face, cameraBlock, cameraPos);
-				if (face == cameraFace) {
+				if (face == cameraFace && !bridging.isEmpty()) {
 					for (SectionRenderDispatcher.RenderSection section : bridging.keySet()) {
 						if (!section.getCompiled().isEmpty(renderType) && section.getBuffer(renderType).getFormat() != null) {
 							visible.add(section);
 						}
 					}
 				}
-				for (Long2ObjectMap<SeamSection> store : List.of(sections, adopted)) {
-					for (SeamSection section : store.values()) {
-						if (layout.regionOfX(section.storageOrigin.getX()) != face
-							|| section.getCompiled().isEmpty(renderType)
-							|| section.getBuffer(renderType).getFormat() == null) {
-							continue;
-						}
-						AABB box = shownBox(shown, section.storageOrigin);
-						if (frustum.isVisible(box) && (store == adopted || face == cameraFace || !groundMissing(level, layout, cameraFace, box))) {
-							section.virtualOrigin = section.storageOrigin.subtract(transform.cameraInFace).offset(cameraBlock);
-							touched.add(section);
-							visible.add(section);
-						}
+				for (int i = 0; i < culled.size(); i++) {
+					SeamSection section = culled.get(i);
+					if (!section.getCompiled().isEmpty(renderType) && section.getBuffer(renderType).getFormat() != null) {
+						section.virtualOrigin = section.cachedVirtualOrigin;
+						touchedSections.add(section);
+						visible.add(section);
 					}
 				}
 				if (!visible.isEmpty()) {
 					layerRenderer.render(renderType, camX, camY, camZ, new Matrix4f(frustumMatrix).mul(transform.matrix), projectionMatrix);
 				}
-				for (SeamSection section : touched) {
-					section.virtualOrigin = null;
+				for (int i = 0; i < touchedSections.size(); i++) {
+					touchedSections.get(i).virtualOrigin = null;
 				}
-				touched.clear();
+				touchedSections.clear();
 			}
 		} finally {
-			for (SeamSection section : touched) {
-				section.virtualOrigin = null;
+			for (int i = 0; i < touchedSections.size(); i++) {
+				touchedSections.get(i).virtualOrigin = null;
 			}
+			touchedSections.clear();
 			visible.clear();
-			visible.addAll(vanillaVisible);
+			visible.addAll(savedVisible);
+		}
+	}
+
+	private static void cullSeamSections(
+		ClientLevel level, SeamLayout layout, Frustum frustum, Vec3 cameraPos, BlockPos cameraBlock, int cameraFace
+	) {
+		chunkMissingCache.clear();
+		double viewDistance = Minecraft.getInstance().options.getEffectiveRenderDistance() * 16.0;
+		for (int face = 0; face < SeamLayout.FACES.length; face++) {
+			faceVisible[face].clear();
+			int[] shown = layout.motion(face, cameraFace);
+			if (shown[4] == -1 && !SeamClient.seesOpposite(layout, cameraPos, viewDistance)
+				|| SeamClient.faceHidden(layout, cameraPos, face)) {
+				faceTransforms[face] = null;
+			} else {
+				faceTransforms[face] = FaceTransform.of(layout, cameraFace, face, cameraBlock, cameraPos);
+			}
+		}
+		cullStore(sections, level, layout, frustum, cameraFace, cameraBlock, false);
+		cullStore(adopted, level, layout, frustum, cameraFace, cameraBlock, true);
+	}
+
+	private static void cullStore(
+		Long2ObjectMap<SeamSection> store, ClientLevel level, SeamLayout layout, Frustum frustum,
+		int cameraFace, BlockPos cameraBlock, boolean isAdopted
+	) {
+		if (store.isEmpty()) {
+			return;
+		}
+		for (SeamSection section : store.values()) {
+			if (section.getCompiled() == SectionRenderDispatcher.CompiledSection.UNCOMPILED) {
+				continue;
+			}
+			int face = layout.regionOfX(section.storageOrigin.getX());
+			FaceTransform transform = faceTransforms[face];
+			if (transform == null) {
+				continue;
+			}
+			AABB box = section.shownBox(layout.motion(face, cameraFace), cameraFace);
+			if (frustum.isVisible(box) && (isAdopted || face == cameraFace || !groundMissing(level, layout, cameraFace, box))) {
+				section.cachedVirtualOrigin.set(
+					section.storageOrigin.getX() - transform.cameraInFace.getX() + cameraBlock.getX(),
+					section.storageOrigin.getY() - transform.cameraInFace.getY() + cameraBlock.getY(),
+					section.storageOrigin.getZ() - transform.cameraInFace.getZ() + cameraBlock.getZ()
+				);
+				faceVisible[face].add(section);
+			}
 		}
 	}
 
@@ -540,8 +632,16 @@ public final class SeamRenderer {
 				continue;
 			}
 			for (int z = minZ; z <= maxZ; z++) {
-				if (ChunkTrackingView.isInViewDistance(SeamClient.viewCenterX, SeamClient.viewCenterZ, radius, x, z)
-					&& level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, false) == null) {
+				if (!ChunkTrackingView.isInViewDistance(SeamClient.viewCenterX, SeamClient.viewCenterZ, radius, x, z)) {
+					continue;
+				}
+				long key = ChunkPos.asLong(x, z);
+				byte cached = chunkMissingCache.get(key);
+				if (cached == 0) {
+					cached = level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, false) == null ? (byte) 2 : (byte) 1;
+					chunkMissingCache.put(key, cached);
+				}
+				if (cached == 2) {
 					return true;
 				}
 			}
@@ -621,20 +721,21 @@ public final class SeamRenderer {
 				}
 				int[] toCamera = layout.motion(face, cameraFace);
 				camera.position = SeamInteraction.move(layout.motion(cameraFace, face), cameraPos);
-				for (Long2ObjectMap<SeamSection> store : List.of(sections, adopted)) {
-					for (SeamSection section : store.values()) {
-						if (layout.regionOfX(section.storageOrigin.getX()) != face) {
-							continue;
-						}
-						for (BlockEntity blockEntity : section.getCompiled().getRenderableBlockEntities()) {
-							BlockPos pos = blockEntity.getBlockPos();
-							poseStack.pushPose();
-							applyMotion(poseStack, toCamera, cameraPos, true);
-							poseStack.translate(pos.getX(), pos.getY(), pos.getZ());
-							keepOwnLight(poseStack, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
-							dispatcher.render(blockEntity, partialTicks, poseStack, bufferSource);
-							poseStack.popPose();
-						}
+				List<SeamSection> visibleFace = faceVisible[face];
+				for (int i = 0; i < visibleFace.size(); i++) {
+					SeamSection section = visibleFace.get(i);
+					List<BlockEntity> blockEntities = section.getCompiled().getRenderableBlockEntities();
+					if (blockEntities.isEmpty()) {
+						continue;
+					}
+					for (BlockEntity blockEntity : blockEntities) {
+						BlockPos pos = blockEntity.getBlockPos();
+						poseStack.pushPose();
+						applyMotion(poseStack, toCamera, cameraPos, true);
+						poseStack.translate(pos.getX(), pos.getY(), pos.getZ());
+						keepOwnLight(poseStack, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
+						dispatcher.render(blockEntity, partialTicks, poseStack, bufferSource);
+						poseStack.popPose();
 					}
 				}
 			}
@@ -662,14 +763,19 @@ public final class SeamRenderer {
 				if (!sections.containsKey(node)) {
 					SeamSection kept = adopted.remove(node);
 					LoadTraceClient.count(kept != null ? "seamSection.adoptedUsed" : "seamSection.new");
-					sections.put(node, kept != null ? kept : new SeamSection(current, SectionPos.of(node).origin()));
+					sections.put(node, kept != null ? kept : allocSeamSection(current, SectionPos.of(node).origin()));
+					if (kept == null) {
+						dirtySections.add(node);
+					}
 				}
-				dirtySections.add(node);
 			}
 		}
 	}
 
 	private static void compileDirtySections(ClientLevel level, SectionRenderDispatcher current) {
+		if (dirtySections.isEmpty()) {
+			return;
+		}
 		RenderRegionCache cache = new RenderRegionCache();
 		for (int i = 0; i < COMPILES_PER_FRAME && !dirtySections.isEmpty(); i++) {
 			long node = dirtySections.removeFirstLong();
@@ -686,14 +792,53 @@ public final class SeamRenderer {
 		void render(RenderType renderType, double camX, double camY, double camZ, Matrix4f frustumMatrix, Matrix4f projectionMatrix);
 	}
 
+	private static SeamSection allocSeamSection(SectionRenderDispatcher current, BlockPos origin) {
+		SeamSection pooled = sectionPool.pollLast();
+		if (pooled != null) {
+			pooled.rebind(origin);
+			return pooled;
+		}
+		return new SeamSection(current, origin);
+	}
+
+	private static void recycle(SeamSection section) {
+		section.reset();
+		section.virtualOrigin = null;
+		if (sectionPool.size() < MAX_POOL_SIZE) {
+			sectionPool.addLast(section);
+		} else {
+			section.releaseBuffers();
+		}
+	}
+
 	private static final class SeamSection extends SectionRenderDispatcher.RenderSection {
-		final BlockPos storageOrigin;
+		BlockPos storageOrigin;
 		volatile @Nullable BlockPos virtualOrigin;
+		final BlockPos.MutableBlockPos cachedVirtualOrigin = new BlockPos.MutableBlockPos();
+		int cachedShownFace = -1;
+		@Nullable AABB cachedShownBox;
 		int keptSince;
 
 		SeamSection(SectionRenderDispatcher dispatcher, BlockPos origin) {
 			dispatcher.super(0, origin.getX(), origin.getY(), origin.getZ());
 			this.storageOrigin = origin.immutable();
+		}
+
+		void rebind(BlockPos origin) {
+			this.setOrigin(origin.getX(), origin.getY(), origin.getZ());
+			this.storageOrigin = origin.immutable();
+			this.virtualOrigin = null;
+			this.cachedShownFace = -1;
+			this.cachedShownBox = null;
+			this.keptSince = 0;
+		}
+
+		AABB shownBox(int[] m, int cameraFace) {
+			if (this.cachedShownFace != cameraFace || this.cachedShownBox == null) {
+				this.cachedShownFace = cameraFace;
+				this.cachedShownBox = SeamRenderer.shownBox(m, this.storageOrigin);
+			}
+			return this.cachedShownBox;
 		}
 
 		@Override

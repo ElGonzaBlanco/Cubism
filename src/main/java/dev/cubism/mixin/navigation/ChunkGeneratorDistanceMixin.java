@@ -45,9 +45,8 @@ public abstract class ChunkGeneratorDistanceMixin {
 	}
 
 	@WrapOperation(
-		method = "getNearestGeneratedStructure",
-		at = @At(value = "INVOKE", target = "Lnet/minecraft/core/BlockPos$MutableBlockPos;distSqr(Lnet/minecraft/core/Vec3i;)D"),
-		require = 0
+		method = "getNearestGeneratedStructure(Ljava/util/Set;Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/level/StructureManager;Lnet/minecraft/core/BlockPos;ZLnet/minecraft/world/level/levelgen/structure/placement/ConcentricRingsStructurePlacement;)Lcom/mojang/datafixers/util/Pair;",
+		at = @At(value = "INVOKE", target = "Lnet/minecraft/core/BlockPos$MutableBlockPos;distSqr(Lnet/minecraft/core/Vec3i;)D")
 	)
 	private double cubism$surfaceDistanceOfRing(net.minecraft.core.BlockPos.MutableBlockPos self, Vec3i other, Operation<Double> original) {
 		return this.cubism$distance(self, other, original);

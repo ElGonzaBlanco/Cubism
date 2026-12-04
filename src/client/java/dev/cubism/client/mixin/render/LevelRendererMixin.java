@@ -11,6 +11,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
 import dev.cubism.client.CubeFlight;
 import dev.cubism.client.SeamClient;
+import dev.cubism.client.debug.LoadTraceClient;
 import dev.cubism.client.render.CubeClouds;
 import dev.cubism.client.render.CubeSky;
 import dev.cubism.client.render.CubeWeather;
@@ -79,22 +80,31 @@ public abstract class LevelRendererMixin {
 
 	@Unique private @Nullable Matrix3f cubism$celestial;
 	@Unique private float cubism$rainBrightness = 1.0F;
-	@Unique private int cubism$weatherFace = -1;
-	@Unique private double cubism$weatherCamY;
-	@Unique private boolean cubism$gatheringWeather;
-
-	@Shadow private void renderSnowAndRain(LightTexture lightTexture, float partialTick, double camX, double camY, double camZ) {}
+	@Unique private boolean cubism$blockChanging;
 
 	@Inject(method = "allChanged", at = @At("HEAD"))
 	private void cubism$resetSeams(CallbackInfo ci) {
 		SeamRenderer.reset();
 		CubeClouds.close();
+		CubeSky.close();
+	}
+
+	@Inject(method = {"blockChanged", "setBlocksDirty"}, at = @At("HEAD"))
+	private void cubism$startBlockChange(CallbackInfo ci) {
+		this.cubism$blockChanging = true;
+	}
+
+	@Inject(method = {"blockChanged", "setBlocksDirty"}, at = @At("RETURN"))
+	private void cubism$endBlockChange(CallbackInfo ci) {
+		this.cubism$blockChanging = false;
 	}
 
 	@Inject(method = "setSectionDirty(IIIZ)V", at = @At("HEAD"))
 	private void cubism$markSeamSectionDirty(int x, int y, int z, boolean playerChanged, CallbackInfo ci) {
-		SeamRenderer.markDirty(x, y, z, playerChanged);
-		SeamRenderer.markAcrossSeamDirty(x, y, z, playerChanged);
+		boolean urgent = playerChanged || this.cubism$blockChanging;
+		LoadTraceClient.count("dirty.sections");
+		SeamRenderer.markDirty(x, y, z, urgent);
+		SeamRenderer.markAcrossSeamDirty(x, y, z, urgent);
 	}
 
 	@Inject(method = "compileSections", at = @At("HEAD"))
@@ -117,6 +127,16 @@ public abstract class LevelRendererMixin {
 			camX, camY, camZ, frustumMatrix, projectionMatrix,
 			(rt, x, y, z, fm, pm) -> original.call(self, rt, x, y, z, fm, pm)
 		);
+	}
+
+	@WrapOperation(
+		method = "renderSectionLayer",
+		at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/VertexBuffer;draw()V")
+	)
+	private void cubism$skipUnuploadedBuffer(VertexBuffer buffer, Operation<Void> original) {
+		if (buffer.getFormat() != null) {
+			original.call(buffer);
+		}
 	}
 
 	@WrapOperation(
@@ -150,6 +170,11 @@ public abstract class LevelRendererMixin {
 		int cameraFace = layout == null ? -1 : SeamInteraction.regionFace(layout, camX, camZ);
 		int face = layout == null ? -1 : SeamInteraction.regionFace(layout, entity.getX(), entity.getZ());
 		if (cameraFace < 0 || face < 0 || face == cameraFace) {
+			if (SeamRenderer.torn(entity)) {
+				entity.xOld = entity.getX();
+				entity.yOld = entity.getY();
+				entity.zOld = entity.getZ();
+			}
 			poseStack.pushPose();
 			SeamRenderer.keepOwnLight(poseStack, entity.getX(), entity.getY() + entity.getBbHeight() / 2.0, entity.getZ());
 			original.call(self, entity, camX, camY, camZ, partialTicks, poseStack, bufferSource);
@@ -365,65 +390,18 @@ public abstract class LevelRendererMixin {
 		}
 	}
 
-	@WrapOperation(
-		method = "renderSnowAndRain",
-		at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;getHeight(Lnet/minecraft/world/level/levelgen/Heightmap$Types;II)I")
-	)
-	private int cubism$clipWeatherToWedge(Level level, Heightmap.Types type, int x, int z, Operation<Integer> original) {
+	@Inject(method = "renderSnowAndRain", at = @At("HEAD"), cancellable = true)
+	private void cubism$renderLeaningWeather(
+		LightTexture lightTexture, float partialTick, double camX, double camY, double camZ, CallbackInfo ci
+	) {
 		SeamLayout layout = SeamClient.layout;
-		if (layout != null && this.cubism$weatherFace >= 0 && !CubeWeather.inWedge(layout, this.cubism$weatherFace, x, this.cubism$weatherCamY + 10.0, z)) {
-			return Integer.MAX_VALUE;
-		}
-		return original.call(level, type, x, z);
-	}
-
-	@Inject(method = "renderSnowAndRain", at = @At("HEAD"))
-	private void cubism$setWeatherFace(LightTexture lightTexture, float partialTick, double camX, double camY, double camZ, CallbackInfo ci) {
-		this.cubism$weatherCamY = camY;
-		SeamLayout layout = SeamClient.layout;
-		if (layout != null && !this.cubism$gatheringWeather) {
-			this.cubism$weatherFace = layout.regionOfX(Mth.floor(camX));
-		}
-	}
-
-	@Inject(method = "renderSnowAndRain", at = @At("TAIL"))
-	private void cubism$neighborWeather(LightTexture lightTexture, float partialTick, double camX, double camY, double camZ, CallbackInfo ci) {
-		SeamLayout layout = SeamClient.layout;
-		if (layout == null || this.level == null || this.cubism$gatheringWeather || this.level.getRainLevel(partialTick) <= 0.0F) {
-			this.cubism$weatherFace = -1;
+		if (layout == null || this.level == null) {
 			return;
 		}
-		int cameraFace = layout.regionOfX(Mth.floor(camX));
-		Vec3 cameraPos = new Vec3(camX, camY, camZ);
-		int radius = this.minecraft.options.graphicsMode().get().getId() >= 1 ? 10 : 5;
-		this.cubism$gatheringWeather = true;
-		try {
-			for (int face = 0; face < SeamLayout.FACES.length; face++) {
-				int[] toCamera = layout.motion(face, cameraFace);
-				if (face == cameraFace || toCamera[4] == -1) {
-					continue;
-				}
-				Vec3 neighborCam = SeamInteraction.move(layout.motion(cameraFace, face), cameraPos);
-				if (!CubeWeather.reaches(layout, face, neighborCam, radius)) {
-					continue;
-				}
-				this.cubism$weatherFace = face;
-				var mvStack = RenderSystem.getModelViewStack();
-				mvStack.pushMatrix();
-				mvStack.mul(new Matrix4f(
-					toCamera[0], toCamera[3], toCamera[6], 0,
-					toCamera[1], toCamera[4], toCamera[7], 0,
-					toCamera[2], toCamera[5], toCamera[8], 0,
-					0, 0, 0, 1
-				));
-				RenderSystem.applyModelViewMatrix();
-				this.renderSnowAndRain(lightTexture, partialTick, neighborCam.x, neighborCam.y, neighborCam.z);
-				mvStack.popMatrix();
-				RenderSystem.applyModelViewMatrix();
-			}
-		} finally {
-			this.cubism$gatheringWeather = false;
-			this.cubism$weatherFace = -1;
-		}
+		CubeWeather.render(
+			this.level, layout, lightTexture, partialTick, camX, camY, camZ,
+			this.ticks, this.minecraft.options.graphicsMode().get().getId() >= 1
+		);
+		ci.cancel();
 	}
 }

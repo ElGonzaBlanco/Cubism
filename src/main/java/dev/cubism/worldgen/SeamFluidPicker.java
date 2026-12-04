@@ -10,4 +10,6 @@ public interface SeamFluidPicker extends Aquifer.FluidPicker {
 	SeamLayout layout();
 
 	int seaLevel();
+
+	boolean inIterateColumn();
 }

@@ -12,7 +12,9 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
+import net.minecraft.world.level.levelgen.structure.BuiltinStructures;
 import net.minecraft.world.level.levelgen.structure.StructureSet;
+import net.minecraft.world.level.levelgen.structure.StructureType;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
 import org.joml.Vector3f;
 import org.jspecify.annotations.Nullable;
@@ -74,13 +76,17 @@ public final class CubeStructureMap {
 		@Nullable StructureVerifier verifier
 	) {
 		List<Vector3f> points = new ArrayList<>();
-		SeamLayout layout = new SeamLayout(cube.diameterChunks());
+		SeamLayout layout = SeamLayout.of(cube);
 		scan(sampler, cube, sets, biomes, List.of(set), verifier, (hit, point) -> {
 			// The position is a block position of the level: the cube center is at the center height.
 			points.add(new Vector3f(point[0], point[1] - layout.centerY, point[2]).div(layout.radius));
 			return false;
 		});
 		return points;
+	}
+
+	private static boolean movesOntoFace(Holder<StructureSet> set) {
+		return set.value().structures().stream().allMatch(entry -> entry.structure().value().type() == StructureType.JIGSAW && !entry.structure().is(BuiltinStructures.ANCIENT_CITY));
 	}
 
 	private static boolean fits(Holder<StructureSet> set, List<Holder<Biome>> biomes) {
@@ -101,7 +107,7 @@ public final class CubeStructureMap {
 		List<Holder<StructureSet>> open, @Nullable StructureVerifier verifier, Hit hit
 	) {
 		ChunkGeneratorStructureState state = ChunkGeneratorStructureState.createForNormal(sampler.randomState(), sampler.seed(), biomes, sets);
-		SeamLayout layout = new SeamLayout(cube.diameterChunks());
+		SeamLayout layout = SeamLayout.of(cube);
 		StructureMargins.register(state, layout);
 		SeamLayout.withActive(layout, () -> {
 			scan(sampler, layout, state, open, verifier, hit);
@@ -114,25 +120,29 @@ public final class CubeStructureMap {
 		@Nullable StructureVerifier verifier, Hit hit
 	) {
 		Set<Holder<StructureSet>> remaining = new HashSet<>(open);
-		int r = layout.radius;
+		int r = Math.min(layout.radius, 1024);
+		int reach = r == layout.radius ? StructureMargins.MAX_INWARD * 16 : 0;
+		Set<Holder<StructureSet>> movers = new HashSet<>();
+		open.stream().filter(CubeStructureMap::movesOntoFace).forEach(movers::add);
 		int[] cube3 = new int[3];
 		for (int face = 0; face < SeamLayout.FACES.length && !remaining.isEmpty(); face++) {
 			int center = layout.offsetX(face);
-			for (int chunkX = Math.floorDiv(center - r, 16); chunkX <= Math.floorDiv(center + r, 16); chunkX++) {
-				for (int chunkZ = Math.floorDiv(-r, 16); chunkZ <= Math.floorDiv(r, 16); chunkZ++) {
+			for (int chunkX = Math.floorDiv(center - r - reach, 16); chunkX <= Math.floorDiv(center + r + reach, 16); chunkX++) {
+				for (int chunkZ = Math.floorDiv(-r - reach, 16); chunkZ <= Math.floorDiv(r + reach, 16); chunkZ++) {
 					// Where a jigsaw structure starts: the corner of the chunk with the lowest x and z.
 					int x = chunkX * 16;
 					int z = chunkZ * 16;
-					if (Math.abs(x - center) > r || Math.abs(z) > r) {
+					boolean past = Math.abs(x - center) > r || Math.abs(z) > r;
+					if (past && (Math.abs(x - center) > r + reach || Math.abs(z) > r + reach || layout.faceIndexAt(x + 8) != face)) {
 						continue;
 					}
 					Holder<Biome> biome = null;
 					for (Holder<StructureSet> set : remaining.toArray(new Holder[0])) {
-						if (!set.value().placement().isStructureChunk(state, chunkX, chunkZ)) {
+						if (past && !movers.contains(set) || !set.value().placement().isStructureChunk(state, chunkX, chunkZ)) {
 							continue;
 						}
 						if (biome == null) {
-							layout.toCube(face, x, layout.centerY + r, z, cube3);
+							layout.toCube(face, Math.clamp(x, center - r, center + r), layout.centerY + r, Math.clamp(z, -r, r), cube3);
 							biome = sampler.surfaceBiomeAt(cube3[0], cube3[1], cube3[2]);
 						}
 						Holder<Biome> here = biome;

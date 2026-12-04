@@ -13,6 +13,8 @@ accessible class net/minecraft/world/level/levelgen/DensityFunctions$EndIslandDe
 accessible class net/minecraft/world/level/levelgen/DensityFunctions$WeirdScaledSampler
 accessible class net/minecraft/world/level/levelgen/DensityFunctions$ShiftNoise
 accessible class net/minecraft/world/level/levelgen/DensityFunctions$Constant
+accessible class net/minecraft/world/level/levelgen/DensityFunctions$TwoArgumentSimpleFunction
+accessible class net/minecraft/world/level/levelgen/DensityFunctions$TwoArgumentSimpleFunction$Type
 accessible field net/minecraft/world/level/levelgen/DensityFunctions$ShiftA CODEC Lnet/minecraft/util/KeyDispatchDataCodec;
 accessible field net/minecraft/world/level/levelgen/DensityFunctions$Constant CODEC Lnet/minecraft/util/KeyDispatchDataCodec;
 accessible method net/minecraft/world/entity/vehicle/AbstractMinecart exits (Lnet/minecraft/world/level/block/state/properties/RailShape;)Lcom/mojang/datafixers/util/Pair;

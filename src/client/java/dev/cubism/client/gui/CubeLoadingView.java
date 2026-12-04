@@ -78,7 +78,7 @@ public final class CubeLoadingView {
 			turnedTo = -1;
 			finishStart = 0L;
 		}
-		boolean wholeCube = progress.settings.pregen() == CubeSettings.Pregen.WHOLE_CUBE;
+		boolean wholeCube = progress.settings.pregen() == CubeSettings.Pregen.CUBE;
 		// A turning cube reaches out to its half diagonal.
 		float halfHeight = wholeCube ? (float) Math.sqrt(3.0) * h : h + CubePregen.SPAWN_FACE_MARGIN;
 		float scale = Math.min(HALF_HEIGHT, Math.max(1, maxHalfHeight)) / halfHeight;
@@ -257,7 +257,7 @@ public final class CubeLoadingView {
 		if (cachedFor != progress) {
 			return counts;
 		}
-		int faces = progress.settings.pregen() == CubeSettings.Pregen.WHOLE_CUBE ? FACES : FACES - 1;
+		int faces = progress.settings.pregen() == CubeSettings.Pregen.CUBE ? FACES : FACES - 1;
 		for (int f = 0; f < faces; f++) {
 			int[] table = cells[f];
 			for (int at = 0; at < table.length; at += 3) {
@@ -293,7 +293,7 @@ public final class CubeLoadingView {
 		Vec3i a = axes[0];
 		Vec3i b = axes[1];
 		float h = d / 2.0F;
-		boolean wholeCube = progress.settings.pregen() == CubeSettings.Pregen.WHOLE_CUBE;
+		boolean wholeCube = progress.settings.pregen() == CubeSettings.Pregen.CUBE;
 		int[][] tables = new int[FACES][d * d * 3];
 		int[] out = new int[3];
 		for (int f = 0; f < FACES; f++) {

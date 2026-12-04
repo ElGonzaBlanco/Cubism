@@ -296,9 +296,10 @@ public final class PlanetView {
 			double nz = v - qz;
 			double length = Math.sqrt(nx * nx + ny * ny + nz * nz);
 			double out = this.rounding + height;
-			double x = qx + nx / length * out;
-			double y = this.core + ny / length * out;
-			double z = qz + nz / length * out;
+			double scale = length > 0.0 ? out / length : 0.0;
+			double x = qx + nx * scale;
+			double y = this.core + ny * scale;
+			double z = qz + nz * scale;
 			int[] m = this.layout.rotation(face);
 			return new float[] {
 				(float) (m[0] * x + m[1] * y + m[2] * z),

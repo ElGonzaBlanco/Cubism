@@ -30,6 +30,9 @@ public abstract class FeaturePlacerMixin<FC extends FeatureConfiguration, F exte
 		F feat, FC config, WorldGenLevel level, ChunkGenerator generator, RandomSource random, BlockPos origin, Operation<Boolean> original
 	) {
 		SeamLayout layout = SeamLayout.of(level.getLevel());
+		if (layout != null && layout.flat() != null && !(feat instanceof SnowAndFreezeFeature) && !(feat instanceof dev.cubism.core.CoreCavern)) {
+			return false;
+		}
 		// Snow and ice cover a whole chunk, one block per column: nothing of it can float.
 		if (layout == null || feat instanceof SnowAndFreezeFeature) {
 			return original.call(feat, config, level, generator, random, origin);

@@ -31,14 +31,18 @@ public abstract class AquiferMixin {
 		if (!(this.globalFluidPicker instanceof SeamFluidPicker seam)) {
 			return;
 		}
-		BlockState state = cir.getReturnValue();
-		if (substance > 0.0 || (state != null && state.is(Blocks.LAVA))) {
-			return;
-		}
 		SeamLayout layout = seam.layout();
 		int x = context.blockX();
 		int y = context.blockY();
 		int z = context.blockZ();
+		if (seam.inIterateColumn() && !layout.insideWedge(x, y, z)) {
+			cir.setReturnValue(Blocks.AIR.defaultBlockState());
+			return;
+		}
+		BlockState state = cir.getReturnValue();
+		if (substance > 0.0 || (state != null && state.is(Blocks.LAVA))) {
+			return;
+		}
 		if (state == null) {
 			if (!layout.nearEdge(x, z, layout.edgeRounding() + AQUIFER_CELL_WIDTH)) {
 				return;

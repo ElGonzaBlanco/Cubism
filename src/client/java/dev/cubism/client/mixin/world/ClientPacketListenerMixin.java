@@ -37,10 +37,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class ClientPacketListenerMixin {
 	/** A seam crossing moves the entity less than this far from where the face motion puts it, in blocks. */
 	@Unique private static final double MAX_CROSSING_JUMP = 8.0;
-	/** The carried positions, from the {@code setPos} call to the {@code setOldPosAndRot} call that follows it. */
-	@Unique private static CrossingCarts.@Nullable Carried cubism$crossed;
-	/** Whether the vehicle of the player just crossed and turned the player with it, until vanilla places the rider. */
-	@Unique private static boolean cubism$riderCarried;
 
 	@Inject(method = "handleLogin", at = @At("TAIL"))
 	private void cubism$traceLogin(CallbackInfo ci) {
@@ -74,10 +70,23 @@ public abstract class ClientPacketListenerMixin {
 		Vec3 before = player.position();
 		Vec3 oldBefore = new Vec3(player.xo, player.yo, player.zo);
 		original.call(player, x, y, z);
-		CrossingCarts.Carried carried = cubism$carried(player, before, oldBefore);
+		CrossingCarts.Carried carried = cubism$carried(player, before, player.position(), oldBefore);
 		if (carried != null) {
-			cubism$easeFrom(player, carried, player.getYRot(), player.getXRot());
+			cubism$easeFrom(player, carried, player.getYRot(), player.getXRot(), false);
 		}
+	}
+
+	@WrapOperation(method = "handleTeleportEntity", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;lerpTo(DDDFFI)V"))
+	private void cubism$carryTeleportEntity(
+		Entity entity, double x, double y, double z, float yRot, float xRot, int steps, Operation<Void> original
+	) {
+		Vec3 before = entity.position();
+		Vec3 oldBefore = new Vec3(entity.xo, entity.yo, entity.zo);
+		CrossingCarts.Carried carried = cubism$carried(entity, before, new Vec3(x, y, z), oldBefore);
+		if (carried != null) {
+			cubism$easeFrom(entity, carried, yRot, xRot, false);
+		}
+		original.call(entity, x, y, z, yRot, xRot, steps);
 	}
 
 	/**
@@ -86,7 +95,7 @@ public abstract class ClientPacketListenerMixin {
 	 * the curve, and its client lags behind the server: the snap moved the rider and turned the edge camera at once.
 	 */
 	@Unique
-	private static void cubism$easeFrom(Entity entity, CrossingCarts.Carried carried, float yRot, float xRot) {
+	private static void cubism$easeFrom(Entity entity, CrossingCarts.Carried carried, float yRot, float xRot, boolean startLerp) {
 		if (entity == Minecraft.getInstance().player || entity.isControlledByLocalInstance()) {
 			entity.xo = carried.old().x;
 			entity.yo = carried.old().y;
@@ -105,12 +114,9 @@ public abstract class ClientPacketListenerMixin {
 		if (entity instanceof AbstractMinecart cart) {
 			CrossingCarts.easing(cart, carried.railWay());
 		}
-		entity.lerpTo(target.x, target.y, target.z, entity.getYRot(), entity.getXRot(), 3);
-	}
-
-	@Inject(method = "handleTeleportEntity", at = @At("TAIL"))
-	private void cubism$endRiderCarry(CallbackInfo ci) {
-		cubism$riderCarried = false;
+		if (startLerp) {
+			entity.lerpTo(target.x, target.y, target.z, entity.getYRot(), entity.getXRot(), 3);
+		}
 	}
 
 	/**
@@ -123,31 +129,23 @@ public abstract class ClientPacketListenerMixin {
 		LocalPlayer player = Minecraft.getInstance().player;
 		if (player != null && vehicle.hasIndirectPassenger(player)) {
 			CubeFlight.carriedAcross(player, from, to, pivotY);
-			cubism$riderCarried = true;
 		}
 	}
 
 	// shortcut: 1.21.1 handleMovePlayer uses absMoveTo instead of setOldPosAndRot().
 
-
-	/**
-	 * Where the entity was and its old position, carried into the new region, or null when the move from
-	 * {@code before} is no seam crossing.
-	 */
 	@Unique
-	private static CrossingCarts.@Nullable Carried cubism$carried(Entity entity, Vec3 before, Vec3 oldBefore) {
+	private static CrossingCarts.@Nullable Carried cubism$carried(Entity entity, Vec3 before, Vec3 target, Vec3 oldBefore) {
 		SeamLayout layout = SeamLayout.of(entity.level());
-		int[] m = layout == null ? null : SeamInteraction.regionMotion(layout, before.x, before.z, entity.getX(), entity.getZ());
-		// A minecart eases to the positions the server sent over the next ticks, and the teleport does not stop that.
-		// The cart then went on to a target in the old region: back to it, or on a line through the void between them.
+		int[] m = layout == null ? null : SeamInteraction.regionMotion(layout, before.x, before.z, target.x, target.z);
 		if (m != null) {
-			cubism$carryRider(entity, SeamInteraction.regionFace(layout, before.x, before.z), SeamInteraction.regionFace(layout, entity.getX(), entity.getZ()), before.y + entity.getBbHeight() / 2.0);
+			cubism$carryRider(entity, SeamInteraction.regionFace(layout, before.x, before.z), SeamInteraction.regionFace(layout, target.x, target.z), before.y + entity.getBbHeight() / 2.0);
 		}
 		double maxSqr = MAX_CROSSING_JUMP * MAX_CROSSING_JUMP;
 		// A new entity has no old position yet: it is at the origin.
 		double halfHeight = entity.getBbHeight() / 2.0;
 		Vec3 turned = m == null ? null : SeamInteraction.move(m, before.add(0.0, halfHeight, 0.0)).subtract(0.0, halfHeight, 0.0);
-		if (turned == null || turned.distanceToSqr(entity.position()) > maxSqr || oldBefore.distanceToSqr(before) > maxSqr) {
+		if (turned == null || turned.distanceToSqr(target) > maxSqr || oldBefore.distanceToSqr(before) > maxSqr) {
 			return null;
 		}
 		Vec3 turnedOld = SeamInteraction.move(m, oldBefore.add(0.0, halfHeight, 0.0)).subtract(0.0, halfHeight, 0.0);

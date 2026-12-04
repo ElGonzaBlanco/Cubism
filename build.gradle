@@ -21,6 +21,12 @@ loom {
 	splitEnvironmentSourceSets()
 	accessWidenerPath = file("src/main/resources/cubism.accesswidener")
 
+	runs {
+		client {
+			vmArgs "-Xmx8G"
+		}
+	}
+
 	mods {
 		"cubism" {
 			sourceSet sourceSets.main

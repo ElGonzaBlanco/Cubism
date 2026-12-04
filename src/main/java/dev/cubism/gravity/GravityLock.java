@@ -2,6 +2,7 @@ package dev.cubism.gravity;
 
 import dev.cubism.CubismMod;
 import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
+import net.fabricmc.fabric.api.registry.FabricBrewingRecipeRegistryBuilder;
 import dev.cubism.cube.SeamLayout;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.Direction;
@@ -31,6 +32,8 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.SmithingTemplateItem;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.Potion;
+import net.minecraft.world.item.alchemy.Potions;
+import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.phys.Vec3;
 
@@ -86,6 +89,10 @@ public final class GravityLock {
 	public static void register() {
 		ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.COMBAT).register(output -> output.addAfter(Items.TURTLE_HELMET, HEAVY_BOOTS));
 		ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.INGREDIENTS).register(output -> output.addAfter(Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE, HEAVY_UPGRADE_TEMPLATE));
+		FabricBrewingRecipeRegistryBuilder.BUILD.register(builder -> {
+			builder.registerPotionRecipe(Potions.AWKWARD, Ingredient.of(Items.SHULKER_SHELL), STEADFAST_POTION);
+			builder.registerPotionRecipe(STEADFAST_POTION, Ingredient.of(Items.REDSTONE), LONG_STEADFAST_POTION);
+		});
 	}
 
 	private static Component templateText(String part) {

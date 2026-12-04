@@ -39,11 +39,14 @@ public final class CubeBiomeMap {
 	public final Holder<Biome>[][] surface;
 	/** Every biome on the surface or in the cave layers. */
 	public final Set<Holder<Biome>> present;
+	/** The biomes of {@link #present} on each face, by face index. A face that a search did not sample is empty. */
+	public final List<Set<Holder<Biome>>> presentOnFace;
 
-	private CubeBiomeMap(int cells, Holder<Biome>[][] surface, Set<Holder<Biome>> present) {
+	private CubeBiomeMap(int cells, Holder<Biome>[][] surface, Set<Holder<Biome>> present, List<Set<Holder<Biome>>> presentOnFace) {
 		this.cells = cells;
 		this.surface = surface;
 		this.present = present;
+		this.presentOnFace = presentOnFace;
 	}
 
 	/** The two axes of a face as the map lays it out. */
@@ -58,9 +61,10 @@ public final class CubeBiomeMap {
 		private final RandomState randomState;
 		private final long seed;
 		private final Climate.Sampler climate;
+		private final SeamLayout layout;
+		private final @Nullable CubeClimate rules;
 		private final int radius;
 		private final int centerY;
-		private final int innerBedrockRadius;
 		private final int edgeRounding;
 
 		public Sampler(
@@ -68,13 +72,17 @@ public final class CubeBiomeMap {
 		) {
 			this.biomes = biomes;
 			this.seed = seed;
-			this.radius = CubePlanetMath.getRadiusBlocks(cube.diameterChunks());
-			this.centerY = CubePlanetMath.getCenterY(cube.diameterChunks());
-			this.innerBedrockRadius = CubePlanetMath.getInnerBedrockRadius(cube.diameterChunks());
+			this.layout = SeamLayout.of(cube);
+			this.radius = this.layout.radius;
+			this.centerY = this.layout.centerY;
 			this.edgeRounding = cube.edgeRounding();
+			this.rules = biomes instanceof CubeClimate.Source source
+				? CubeClimate.of(cube, source.cubism$parameters(), this.layout)
+				: null;
 			NoiseRouter rewritten = CubeDensityFunctions.rewriteRouter(
 				CubeDensityFunctions.withClimateShift(settings.noiseRouter(), cube.temperature(), cube.humidity()),
-				this.centerY, this.radius, CubePlanetMath.TOP_SURFACE_Y, this.innerBedrockRadius, this.edgeRounding
+				this.centerY, this.radius, CubePlanetMath.TOP_SURFACE_Y, this.layout.innerBedrockRadius,
+				this.layout.deepslateDepth, this.edgeRounding, this.layout.land()
 			);
 			NoiseGeneratorSettings cubeSettings = new NoiseGeneratorSettings(
 				settings.noiseSettings(), settings.defaultBlock(), settings.defaultFluid(), rewritten,
@@ -111,34 +119,38 @@ public final class CubeBiomeMap {
 			CubePlanetMath.setEdgeRounding(this.edgeRounding);
 			Holder<Biome>[][] surface = new Holder[SeamLayout.FACES.length][cells * cells];
 			Set<Holder<Biome>> present = new HashSet<>();
+			List<Set<Holder<Biome>>> presentOnFace = new ArrayList<>();
 			Set<Holder<Biome>> missing = wanted == null ? null : new HashSet<>(wanted);
 			double step = 2.0 * this.radius / cells;
-			float crustScale = (this.radius - this.innerBedrockRadius) / 128.0F;
 			for (int face = 0; face < SeamLayout.FACES.length; face++) {
 				if (stop.getAsBoolean()) {
 					return null;
 				}
 				Vec3i n = SeamLayout.FACES[face].getNormal();
 				Vec3i[] axes = axes(face);
+				Set<Holder<Biome>> onFace = new HashSet<>();
+				presentOnFace.add(onFace);
 				for (int s = 0; s < cells; s++) {
 					double u = -this.radius + (s + 0.5) * step;
 					for (int t = 0; t < cells; t++) {
 						double v = -this.radius + (t + 0.5) * step;
 						Holder<Biome> biome = this.surfaceBiome(point(axes, n, u, v, this.radius));
 						surface[face][s * cells + t] = biome;
-						present.add(biome);
+						onFace.add(biome);
 						if (s % CAVE_STEP == 0 && t % CAVE_STEP == 0) {
 							for (int vanillaY : CAVE_LAYERS_VANILLA_Y) {
-								present.add(this.caveBiome(point(axes, n, u, v, this.radius - (64 - vanillaY) * crustScale)));
+								float depth = CubePlanetMath.crustDepth(64 - vanillaY, this.layout.deepslateDepth, this.layout.coreDepth);
+								onFace.add(this.caveBiome(point(axes, n, u, v, this.radius - depth)));
 							}
 						}
 					}
 				}
+				present.addAll(onFace);
 				if (missing != null && missing.removeIf(present::contains) && missing.isEmpty()) {
 					break;
 				}
 			}
-			return new CubeBiomeMap(cells, surface, present);
+			return new CubeBiomeMap(cells, surface, present, presentOnFace);
 		}
 
 		/**
@@ -146,10 +158,9 @@ public final class CubeBiomeMap {
 		 * is that of the face that the position is on.
 		 */
 		public List<Holder<Biome>> caveBiomesBelow(int[] surface, Vec3i normal) {
-			float crustScale = (this.radius - this.innerBedrockRadius) / 128.0F;
 			List<Holder<Biome>> found = new ArrayList<>();
 			for (int vanillaY : CAVE_LAYERS_VANILLA_Y) {
-				float depth = (64 - vanillaY) * crustScale;
+				float depth = CubePlanetMath.crustDepth(64 - vanillaY, this.layout.deepslateDepth, this.layout.coreDepth);
 				found.add(this.caveBiome(new int[] {
 					(int) Math.floor(surface[0] - normal.getX() * depth),
 					(int) Math.floor(surface[1] - normal.getY() * depth),
@@ -160,20 +171,22 @@ public final class CubeBiomeMap {
 		}
 
 		private Holder<Biome> caveBiome(int[] p) {
-			return this.biomes.getNoiseBiome(this.climate.sample(p[0] >> 2, p[1] >> 2, p[2] >> 2));
+			Climate.TargetPoint target = this.climate.sample(p[0] >> 2, p[1] >> 2, p[2] >> 2);
+			return this.rules != null ? this.rules.atCube(p[0], p[1], p[2], target) : this.biomes.getNoiseBiome(target);
 		}
 
 		private Holder<Biome> surfaceBiome(int[] p) {
 			Climate.Sampler c = this.climate;
 			var ctx = new net.minecraft.world.level.levelgen.DensityFunction.SinglePointContext(p[0], p[1], p[2]);
-			return this.biomes.getNoiseBiome(Climate.target(
+			Climate.TargetPoint target = Climate.target(
 				(float) c.temperature().compute(ctx),
 				(float) c.humidity().compute(ctx),
 				(float) c.continentalness().compute(ctx),
 				(float) c.erosion().compute(ctx),
 				0.0F,
 				(float) c.weirdness().compute(ctx)
-			));
+			);
+			return this.rules != null ? this.rules.atCube(p[0], p[1], p[2], target) : this.biomes.getNoiseBiome(target);
 		}
 
 		/** A block position of the level at {@code a * u + b * v + n * height} from the cube center. */

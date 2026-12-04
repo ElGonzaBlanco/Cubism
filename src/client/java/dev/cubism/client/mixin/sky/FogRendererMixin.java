@@ -8,6 +8,8 @@ import dev.cubism.cube.SeamLayout;
 import net.minecraft.client.Camera;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.FogRenderer;
+import org.joml.Vector3f;
+import org.joml.Vector3fc;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -23,6 +25,11 @@ public abstract class FogRendererMixin {
 	@WrapOperation(method = "setupColor", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/multiplayer/ClientLevel;getMinBuildHeight()I"))
 	private static int cubism$noVoidDarkness(ClientLevel level, Operation<Integer> original) {
 		return SeamLayout.of(level) == null ? original.call(level) : Integer.MIN_VALUE / 2;
+	}
+
+	@WrapOperation(method = "setupColor", at = @At(value = "INVOKE", target = "Lorg/joml/Vector3f;dot(Lorg/joml/Vector3fc;)F"))
+	private static float cubism$noSunriseTint(Vector3f forward, Vector3fc sun, Operation<Float> original) {
+		return CubeSky.active() ? 0.0F : original.call(forward, sun);
 	}
 
 	@Inject(method = "setupFog", at = @At("RETURN"))

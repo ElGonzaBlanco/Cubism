@@ -1,6 +1,7 @@
 package dev.cubism.mixin.worldgen;
 
 import com.google.common.base.Suppliers;
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -26,6 +27,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.levelgen.NoiseSettings;
 import net.minecraft.world.level.levelgen.RandomState;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -73,14 +75,10 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 	private volatile @Nullable SeamLayout cubism$layout;
 
 	@Unique
-	private static final int SEA_BARRIER_RANGE = 24;
+	private volatile @Nullable NoiseSettings cubism$column;
 
 	@Unique
-	private static final int SEA_SURFACE_DEPTH = 8;
-
-	/** The width of an aquifer cell along the face. */
-	@Unique
-	private static final int AQUIFER_CELL_WIDTH = 16;
+	private static final ThreadLocal<Boolean> CUBISM$IN_ITERATE_COLUMN = ThreadLocal.withInitial(() -> false);
 
 	/**
 	 * The vanilla codec, with the cube settings as an optional field. The chunk generator registry takes the codec
@@ -107,6 +105,24 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 	@Override
 	public void cubism$setSettings(@Nullable CubeSettings settings) {
 		this.cubism$settings = settings;
+	}
+
+	@ModifyExpressionValue(
+		method = {"iterateNoiseColumn", "fillFromNoise", "getGenDepth", "getMinY"},
+		at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/levelgen/NoiseGeneratorSettings;noiseSettings()Lnet/minecraft/world/level/levelgen/NoiseSettings;")
+	)
+	private NoiseSettings cubism$deepColumn(NoiseSettings original) {
+		NoiseSettings column = this.cubism$column;
+		if (column == null) {
+			CubeSettings settings = this.cubism$settings;
+			int minY = settings == null || !((NoiseBasedChunkGenerator) (Object) this).generatorSettings().is(CubismMod.SEAM_SETTINGS)
+				? original.minY()
+				: Math.min(original.minY(), settings.columnMinY());
+			column = minY == original.minY() ? original
+				: NoiseSettings.create(minY, original.height() + original.minY() - minY, original.noiseSizeHorizontal(), original.noiseSizeVertical());
+			this.cubism$column = column;
+		}
+		return column;
 	}
 
 	@Override
@@ -166,6 +182,11 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 				}
 
 				@Override
+				public boolean inIterateColumn() {
+					return CUBISM$IN_ITERATE_COLUMN.get();
+				}
+
+				@Override
 				public Aquifer.FluidStatus computeFluid(int x, int y, int z) {
 					Aquifer.FluidStatus status = picker.computeFluid(x, y, z);
 					if (!status.fluidType.is(Blocks.LAVA)) {
@@ -219,8 +240,6 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 	 * cleared. Past an edge that space holds the next face, which stands as a wall up to the top of the cube, and a
 	 * village placed on it floats in the sky of that face. The column reads air there, as the generated chunk does.
 	 */
-	// shortcut: 1.21.1 iterateNoiseColumn does not call Aquifer.computeSubstance directly; port if structures float at edge wedges.
-
 	/**
 	 * A structure is laid out on the flat plane of its face, and the plane past an edge is folded onto the neighbor
 	 * face (see {@link SeamFold}). The ground of that part is the ground of the neighbor face at the folded column.
@@ -231,13 +250,20 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 		@Nullable Predicate<BlockState> tester, Operation<OptionalInt> original
 	) {
 		SeamLayout layout = SeamLayout.of((NoiseBasedChunkGenerator) (Object) this);
-		if (layout != null) {
+		if (layout == null) {
+			return original.call(heights, randomState, x, z, column, tester);
+		}
+		boolean prev = CUBISM$IN_ITERATE_COLUMN.get();
+		CUBISM$IN_ITERATE_COLUMN.set(true);
+		try {
 			SeamFold.Fold fold = layout.foldOfColumn(x, z);
 			if (fold != null) {
 				return original.call(heights, randomState, fold.x(x, z), fold.z(x, z), column, tester);
 			}
+			return original.call(heights, randomState, x, z, column, tester);
+		} finally {
+			CUBISM$IN_ITERATE_COLUMN.set(prev);
 		}
-		return original.call(heights, randomState, x, z, column, tester);
 	}
 
 	/** Space has no terrain, see {@code SpaceChunksMixin}. */
@@ -267,9 +293,46 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 			return future;
 		}
 		return future.thenApply(chunk -> {
+			if (layout.flat() != null) {
+				fillFlat(chunk, layout, layout.flat());
+			}
 			clearOutsideWedge(chunk, layout);
 			return chunk;
 		});
+	}
+
+	/** A flat cube skips the surface rules and the caves: {@link #fillFlat} sets every block. */
+	@Inject(method = {"buildSurface", "applyCarvers"}, at = @At("HEAD"), cancellable = true)
+	private void cubism$flatSkips(CallbackInfo ci) {
+		SeamLayout layout = SeamLayout.of((NoiseBasedChunkGenerator) (Object) this);
+		if (layout != null && layout.flat() != null) {
+			ci.cancel();
+		}
+	}
+
+	private static void fillFlat(ChunkAccess chunk, SeamLayout layout, dev.cubism.worldgen.FlatLayers flat) {
+		int minX = chunk.getPos().getMinBlockX();
+		int minZ = chunk.getPos().getMinBlockZ();
+		for (int x = 0; x < 16; x++) {
+			for (int z = 0; z < 16; z++) {
+				if (!layout.inRegion(minX + x, minZ + z)) {
+					continue;
+				}
+				for (int y = chunk.getMinBuildHeight(); y < chunk.getMaxBuildHeight(); y++) {
+					BlockState state = flat.at(layout.depthAt(minX + x, y, minZ + z), layout.deepslateDepth, layout.coreDepth - CoreCavern.BEDROCK_TOP);
+					LevelChunkSection section = chunk.getSection(chunk.getSectionIndex(y));
+					if (section.getBlockState(x, y & 15, z) != state) {
+						section.setBlockState(x, y & 15, z, state, false);
+					}
+				}
+			}
+		}
+		EnumSet<Heightmap.Types> types = EnumSet.noneOf(Heightmap.Types.class);
+		for (var entry : chunk.getHeightmaps()) {
+			types.add(entry.getKey());
+			chunk.setHeightmap(entry.getKey(), new long[entry.getValue().getRawData().length]);
+		}
+		Heightmap.primeHeightmaps(chunk, types);
 	}
 
 	private static void clearOutsideWedge(ChunkAccess chunk, SeamLayout layout) {
