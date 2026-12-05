@@ -55,6 +55,9 @@ public final class SeamFaces {
 	private static final float[][] lastPitch = new float[2][FACES];
 	private static final float[][] lastYaw = new float[2][FACES];
 	private static final boolean[] lastShadow = new boolean[FACES];
+	private static final Matrix4f[] TURNS = new Matrix4f[FACES];
+	private static final Matrix4f FOLDED_MV = new Matrix4f();
+	private static int turnsPrimary = -1;
 
 	private static @Nullable ClientLevel level;
 	private static int renderDistance;
@@ -62,8 +65,14 @@ public final class SeamFaces {
 	private static int primary = -1;
 	/** The face whose manager runs or draws right now, or -1 while Sodium's own manager does. */
 	private static int working = -1;
+	/** The face currently constructing a RenderSectionManager, or -1 outside {@link #manager(int)}. */
+	private static int creatingFace = -1;
 
 	private SeamFaces() {}
+
+	public static int creatingFace() {
+		return creatingFace;
+	}
 
 	public static void setWorking(int face) {
 		working = face;
@@ -118,6 +127,7 @@ public final class SeamFaces {
 
 	public static RenderSectionManager manager(int face) {
 		if (managers[face] == null) {
+			creatingFace = face;
 			try (CommandList commandList = RenderDevice.INSTANCE.createCommandList()) {
 				managers[face] = new RenderSectionManager(level, renderDistance, sortBehavior, commandList);
 			} catch (IllegalStateException unmanaged) {
@@ -127,6 +137,8 @@ public final class SeamFaces {
 				} finally {
 					RenderDevice.exitManagedCode();
 				}
+			} finally {
+				creatingFace = -1;
 			}
 		}
 		return managers[face];
@@ -211,17 +223,22 @@ public final class SeamFaces {
 			boolean moved = last == null || !last.equals(p);
 			float pitch = camera.getXRot();
 			float yaw = camera.getYRot();
-			if (moved || pitch != lastPitch[s][f] || yaw != lastYaw[s][f] || shadow != lastShadow[f]) {
+			boolean graphChanged = last == null || immediately
+				|| last.distanceSquared(p) > 0.25
+				|| Math.abs(pitch - lastPitch[s][f]) > 0.5F
+				|| Math.abs(yaw - lastYaw[s][f]) > 0.5F
+				|| shadow != lastShadow[f];
+			if (graphChanged) {
 				manager.markGraphDirty();
+				lastShadow[f] = shadow;
+				lastPitch[s][f] = pitch;
+				lastYaw[s][f] = yaw;
+				seen[s][f] = p;
 			}
-			lastShadow[f] = shadow;
-			lastPitch[s][f] = pitch;
-			lastYaw[s][f] = yaw;
 			manager.prepareFrame(p);
-			if (moved && last != null) {
+			if (moved && last != null && f != SeamLayout.SPACE) {
 				manager.processGFNIMovement(new CameraMovement(last, p));
 			}
-			seen[s][f] = p;
 			position[f] = p;
 			motion[f] = m;
 
@@ -243,9 +260,21 @@ public final class SeamFaces {
 		working = -1;
 	}
 
-	private static ChunkRenderMatrices folded(ChunkRenderMatrices matrices, int[] m) {
-		Matrix4f turn = new Matrix4f(m[0], m[3], m[6], 0, m[1], m[4], m[7], 0, m[2], m[5], m[8], 0, 0, 0, 0, 1);
-		return new ChunkRenderMatrices(matrices.projection(), new Matrix4f(matrices.modelView()).mul(turn));
+	private static Matrix4f turnMatrix(int face, int[] m) {
+		if (turnsPrimary != primary) {
+			java.util.Arrays.fill(TURNS, null);
+			turnsPrimary = primary;
+		}
+		Matrix4f turn = TURNS[face];
+		if (turn == null) {
+			turn = new Matrix4f(m[0], m[3], m[6], 0, m[1], m[4], m[7], 0, m[2], m[5], m[8], 0, 0, 0, 0, 1);
+			TURNS[face] = turn;
+		}
+		return turn;
+	}
+
+	private static ChunkRenderMatrices folded(int face, ChunkRenderMatrices matrices, int[] m) {
+		return new ChunkRenderMatrices(matrices.projection(), FOLDED_MV.set(matrices.modelView()).mul(turnMatrix(face, m)));
 	}
 
 	public static void draw(RenderType renderLayer, ChunkRenderMatrices matrices) {
@@ -263,7 +292,7 @@ public final class SeamFaces {
 				IrisFaceUniforms.beginFace(motion[f]);
 			}
 			working = f;
-			ChunkRenderMatrices turned = folded(matrices, motion[f]);
+			ChunkRenderMatrices turned = folded(f, matrices, motion[f]);
 			Vector3d p = position[f];
 			RenderSectionManager manager = managers[f];
 			if (solid) {
@@ -291,17 +320,23 @@ public final class SeamFaces {
 					continue;
 				}
 				Vector3d p = position[f];
-				int[] m = motion[f];
-				Matrix4f turn = new Matrix4f(m[0], m[3], m[6], 0, m[1], m[4], m[7], 0, m[2], m[5], m[8], 0, 0, 0, 0, 1);
+				Matrix4f turn = turnMatrix(f, motion[f]);
 				dispatcher.prepare(level, camera, Minecraft.getInstance().hitResult);
 				RenderSectionManager manager = managers[f];
 				var lists = manager.getRenderLists().iterator(false);
 				while (lists.hasNext()) {
 					ChunkRenderList renderList = lists.next();
 					RenderRegion region = renderList.getRegion();
+					if (region == null) {
+						continue;
+					}
 					ByteIterator ids = renderList.sectionsWithEntitiesIterator();
 					while (ids != null && ids.hasNext()) {
-						BlockEntity[] blockEntities = region.getSection(ids.nextByteAsInt()).getCulledBlockEntities();
+						RenderSection section = region.getSection(ids.nextByteAsInt());
+						if (section == null) {
+							continue;
+						}
+						BlockEntity[] blockEntities = section.getCulledBlockEntities();
 						if (blockEntities != null) {
 							for (BlockEntity blockEntity : blockEntities) {
 								renderBlockEntity(dispatcher, blockEntity, tickDelta, poseStack, bufferSource, turn, p);

@@ -24,7 +24,7 @@ public abstract class DhClientLevelModuleMixin {
 
 	@Inject(method = "clientTick", at = @At("HEAD"))
 	private void cubism$syncPrimaryFace(CallbackInfo ci) {
-		DhFaces.syncPrimaryState(this.clientLevel, this.fullDataSourceProvider, this.ClientRenderStateRef);
+		DhFaces.syncPrimaryState(this.clientLevel, this.fullDataSourceProvider, this.ClientRenderStateRef, true);
 	}
 
 	@Inject(method = "clientTick", at = @At("RETURN"))

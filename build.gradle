@@ -39,6 +39,8 @@ neoForge {
 		client {
 			client()
 			jvmArgument '-Xmx8G'
+			jvmArgument '-XX:+UseZGC'
+			jvmArgument '-XX:+ZGenerational'
 			def qp = providers.gradleProperty('quickPlaySingleplayer')
 			if (qp.isPresent()) {
 				programArguments.addAll('--quickPlaySingleplayer', qp.get())

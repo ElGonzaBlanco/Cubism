@@ -1,0 +1,73 @@
+package dev.cubism.client.compat.distanthorizons.mixin;
+
+import com.seibel.distanthorizons.api.enums.rendering.EDhApiTerrainRenderPass;
+import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiRenderParam;
+import com.seibel.distanthorizons.api.objects.util.IDhApiReadOnlyList;
+import com.seibel.distanthorizons.common.render.openGl.glObject.shader.GlShaderProgram;
+import com.seibel.distanthorizons.common.render.openGl.terrain.GlDhTerrainShaderProgram_neoforge;
+import com.seibel.distanthorizons.core.render.RenderParam;
+import com.seibel.distanthorizons.core.util.math.DhVec3f;
+import dev.cubism.client.SeamClient;
+import dev.cubism.client.compat.distanthorizons.DhFaces;
+import dev.cubism.cube.SeamLayout;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+/**
+ * Binds Cubism's per-face wedge clipping uniforms on Distant Horizons' non-shader terrain program.
+ */
+@Mixin(value = GlDhTerrainShaderProgram_neoforge.class, remap = false)
+public abstract class DhTerrainShaderProgramMixin extends GlShaderProgram {
+	@Shadow private int frameIndexMod8;
+	@Shadow public int uFrameMod8;
+	@Unique private int cubism$uActive = -1;
+	@Unique private int cubism$uFaceOrigin = -1;
+	@Unique private int cubism$uCore = -1;
+
+	private DhTerrainShaderProgramMixin(String vert, String frag, String[] attrs) {
+		super(vert, frag, attrs);
+	}
+
+	@Shadow
+	public abstract void fillUniformData(DhApiRenderParam renderEventParam);
+
+	@Inject(method = "tryInit", at = @At("RETURN"))
+	private void cubism$initUniforms(CallbackInfo ci) {
+		this.cubism$uActive = this.tryGetUniformLocation("uCubismActive");
+		this.cubism$uFaceOrigin = this.tryGetUniformLocation("uCubismFaceOrigin");
+		this.cubism$uCore = this.tryGetUniformLocation("uCubismCore");
+	}
+
+	@Inject(method = "render", at = @At("HEAD"))
+	private void cubism$refillSecondaryUniforms(
+		RenderParam param, EDhApiTerrainRenderPass pass, IDhApiReadOnlyList<?> containers, CallbackInfo ci
+	) {
+		if (SeamClient.layout != null && DhFaces.isSecondaryRender()) {
+			int savedFrame = this.frameIndexMod8;
+			this.fillUniformData(param.apiCopy);
+			this.frameIndexMod8 = savedFrame;
+			this.setUniform(this.uFrameMod8, (float) savedFrame);
+		}
+	}
+
+	@Inject(method = "fillUniformData", at = @At("RETURN"))
+	private void cubism$fillClipUniforms(DhApiRenderParam renderEventParam, CallbackInfo ci) {
+		SeamLayout layout = SeamClient.layout;
+		int face = DhFaces.activeRenderFace();
+		if (layout == null || face < 0 || face >= SeamLayout.FACES.length) {
+			this.trySetUniform(this.cubism$uActive, 0);
+			return;
+		}
+		this.trySetUniform(this.cubism$uActive, 1);
+		this.trySetUniform(this.cubism$uFaceOrigin, new DhVec3f(
+			(float) (layout.offsetX(face) - DhFaces.activeRenderCamX()),
+			(float) (layout.centerY - DhFaces.activeRenderCamY()),
+			(float) (-DhFaces.activeRenderCamZ())
+		));
+		this.trySetUniform(this.cubism$uCore, (float) layout.radius);
+	}
+}

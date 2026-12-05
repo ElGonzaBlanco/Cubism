@@ -62,14 +62,19 @@ public abstract class DhChunkWrapperMixin {
 		}
 		int x = this.chunkPos.getMinBlockX() + relX;
 		int z = this.chunkPos.getMinBlockZ() + relZ;
-		if (layout.insideWedge(x, relY, z)) {
-			return null;
-		}
-		if (!layout.inRegion(x, z)) {
+		if (relY > layout.surfaceY + 64 || !layout.inRegion(x, z)) {
 			return BlockStateWrapper_neoforge.AIR;
 		}
 		int ox = layout.offsetX(layout.faceIndexAt(x));
-		int lx = x - ox, ly = relY - layout.centerY;
+		int limit = layout.radius + 32;
+		int lx = x - ox;
+		if (Math.abs(lx) > limit || Math.abs(z) > limit) {
+			return BlockStateWrapper_neoforge.AIR;
+		}
+		if (layout.insideWedge(x, relY, z)) {
+			return null;
+		}
+		int ly = relY - layout.centerY;
 		boolean alongX = Math.abs(lx) >= Math.abs(z);
 		int mx = alongX ? ox + (lx >= 0 ? ly : -ly) : x;
 		int mz = alongX ? z : (z >= 0 ? ly : -ly);

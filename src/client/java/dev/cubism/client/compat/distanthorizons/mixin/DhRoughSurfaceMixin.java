@@ -7,10 +7,12 @@ import com.seibel.distanthorizons.core.dataObjects.fullData.sources.FullDataSour
 import com.seibel.distanthorizons.core.pos.DhSectionPos;
 import com.seibel.distanthorizons.core.wrapperInterfaces.block.IBlockStateWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IBiomeWrapper;
+import com.seibel.distanthorizons.core.wrapperInterfaces.world.ILevelWrapper;
 import dev.cubism.client.SeamClient;
 import dev.cubism.cube.SeamLayout;
 import java.util.ArrayList;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -32,6 +34,16 @@ public abstract class DhRoughSurfaceMixin {
 		}
 	}
 
+	@Inject(method = "findSurfaceHeight", at = @At("HEAD"), cancellable = true)
+	private static void cubism$skipSurfaceHeightOutsideBounds(
+		@Coerce Object genParams, ILevelWrapper levelWrapper, int x, int z, CallbackInfoReturnable<Integer> cir
+	) {
+		SeamLayout layout = SeamClient.layout;
+		if (layout != null && cubism$outsideBounds(layout, x, z)) {
+			cir.setReturnValue(levelWrapper.getMinHeight());
+		}
+	}
+
 	@Inject(method = "populateApiDataPoints", at = @At("HEAD"), cancellable = true)
 	private void cubism$skipOutsideFaceBounds(
 		IDhApiFullDataSource dataSource, ArrayList<DhApiTerrainDataPoint> dataPoints, int waterHeight, int solidHeight,
@@ -46,13 +58,18 @@ public abstract class DhRoughSurfaceMixin {
 		int step = 1 << full.getDataDetailLevel();
 		int blockX = DhSectionPos.getMinCornerBlockX(pos) + relX * step;
 		int blockZ = DhSectionPos.getMinCornerBlockZ(pos) + relZ * step;
-		int face = layout.regionAt(blockX, blockZ);
-		int limit = layout.radius + 32;
-		if (face < 0 || face >= SeamLayout.FACES.length
-			|| Math.abs(blockX - layout.offsetX(face)) > limit
-			|| Math.abs(blockZ) > limit) {
+		if (cubism$outsideBounds(layout, blockX, blockZ)) {
 			dataPoints.clear();
 			ci.cancel();
 		}
+	}
+
+	@Unique
+	private static boolean cubism$outsideBounds(SeamLayout layout, int x, int z) {
+		int face = layout.regionAt(x, z);
+		int limit = layout.radius + 32;
+		return face < 0 || face >= SeamLayout.FACES.length
+			|| Math.abs(x - layout.offsetX(face)) > limit
+			|| Math.abs(z) > limit;
 	}
 }

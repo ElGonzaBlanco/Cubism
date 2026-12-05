@@ -52,6 +52,7 @@
 		"mob.PathNavigationAccessor",
 		"mob.PathNavigationMixin",
 		"mob.PathNavigationRegionMixin",
+		"mob.CrossbowAttackMixin",
 		"mob.RangedAttackMixin",
 		"mob.TargetSearchMixin",
 		"navigation.ChunkGeneratorDistanceMixin",

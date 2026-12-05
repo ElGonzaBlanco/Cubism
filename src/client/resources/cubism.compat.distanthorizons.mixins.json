@@ -5,12 +5,15 @@
 	"compatibilityLevel": "JAVA_21",
 	"plugin": "dev.cubism.compat.CompatMixinPlugin",
 	"client": [
+		"DhChunkGeneratorMixin",
 		"DhChunkWrapperMixin",
 		"DhClientLevelMixin",
 		"DhClientLevelModuleMixin",
+		"DhGlShaderMixin",
 		"DhLodRendererMixin",
 		"DhRenderBufferHandlerMixin",
-		"DhRoughSurfaceMixin"
+		"DhRoughSurfaceMixin",
+		"DhTerrainShaderProgramMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

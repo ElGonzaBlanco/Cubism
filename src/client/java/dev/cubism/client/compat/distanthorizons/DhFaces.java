@@ -40,17 +40,63 @@ public final class DhFaces {
 	private static final int FACES = SeamLayout.FACES.length;
 	private static final ClientRenderState[] STATES = new ClientRenderState[FACES];
 	private static final DhMat4f[] TURNS = new DhMat4f[FACES];
+	private static int turnsPrimary = -1;
 	private static ClientRenderState spaceState;
 	private static int genFace;
+	private static int tickCount;
+	private static int activeRenderFace = -1;
+	private static boolean secondaryRender;
+	private static double activeRenderCamX;
+	private static double activeRenderCamY;
+	private static double activeRenderCamZ;
 
 	private DhFaces() {}
+
+	public static int activeRenderFace() {
+		return activeRenderFace;
+	}
+
+	public static boolean isSecondaryRender() {
+		return secondaryRender;
+	}
+
+	public static double activeRenderCamX() {
+		return activeRenderCamX;
+	}
+
+	public static double activeRenderCamY() {
+		return activeRenderCamY;
+	}
+
+	public static double activeRenderCamZ() {
+		return activeRenderCamZ;
+	}
+
+	public static void setPrimaryActiveRender(double camX, double camY, double camZ) {
+		SeamLayout layout = SeamClient.layout;
+		secondaryRender = false;
+		if (layout == null) {
+			activeRenderFace = -1;
+			return;
+		}
+		activeRenderFace = layout.regionOfX(Mth.floor(camX));
+		activeRenderCamX = camX;
+		activeRenderCamY = camY;
+		activeRenderCamZ = camZ;
+	}
+
+	public static void clearActiveRender() {
+		activeRenderFace = -1;
+		secondaryRender = false;
+	}
 
 	/**
 	 * Swaps DH's active {@link ClientRenderState} to the camera face's persistent state so crossing a seam
 	 * never destroys or resets any face's quadtree or built VBOs.
 	 */
 	public static synchronized void syncPrimaryState(
-		IDhClientLevel level, FullDataSourceProviderV2 dataProvider, AtomicReference<ClientRenderState> stateRef
+		IDhClientLevel level, FullDataSourceProviderV2 dataProvider, AtomicReference<ClientRenderState> stateRef,
+		boolean usePlayerPos
 	) {
 		SeamLayout layout = SeamClient.layout;
 		if (layout == null || level == null || dataProvider == null) {
@@ -60,7 +106,7 @@ public final class DhFaces {
 		if (current == null) {
 			return;
 		}
-		Vec3 cam = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+		Vec3 cam = refPos(usePlayerPos);
 		int primary = layout.regionOfX(Mth.floor(cam.x));
 		int viewDiameter = ClientRenderState.getViewDiameterInBlocks();
 
@@ -80,6 +126,7 @@ public final class DhFaces {
 			}
 			if (current != target) {
 				stateRef.set(target);
+				target.quadtree.tryTick(new DhBlockPos2D(Mth.floor(cam.x), Mth.floor(cam.z)));
 			}
 		} else {
 			if (!isTrackedState(current)) {
@@ -95,6 +142,14 @@ public final class DhFaces {
 				stateRef.set(spaceState);
 			}
 		}
+	}
+
+	private static Vec3 refPos(boolean usePlayerPos) {
+		Minecraft mc = Minecraft.getInstance();
+		if (usePlayerPos && mc.player != null) {
+			return mc.player.position();
+		}
+		return mc.gameRenderer.getMainCamera().getPosition();
 	}
 
 	private static boolean isTrackedState(ClientRenderState state) {
@@ -113,40 +168,63 @@ public final class DhFaces {
 		if (layout == null || level == null || dataProvider == null || primaryState == null) {
 			return;
 		}
-		Vec3 cam = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+		Vec3 cam = refPos(true);
 		int primary = layout.regionOfX(Mth.floor(cam.x));
 		int viewDiameter = ClientRenderState.getViewDiameterInBlocks();
+		tickCount++;
 		for (int f = 0; f < FACES; f++) {
 			if (f == primary) {
 				continue;
 			}
-			int[] m = layout.motion(f, primary);
-			Vector3d p = foldedCamera(m, cam);
 			ClientRenderState state = STATES[f];
 			if (state != null && state.viewDiameterInBlocks != viewDiameter) {
 				state.close();
 				state = null;
 			}
-			if (state == null) {
+			boolean created = state == null;
+			if (created) {
 				state = new ClientRenderState(level, dataProvider);
 				STATES[f] = state;
 			}
+			int[] m = layout.motion(f, primary);
+			boolean visible = (m[4] != -1 || SeamClient.seesOpposite(layout, cam, state.viewDiameterInBlocks * 0.5))
+				&& !SeamClient.faceHidden(layout, cam, f);
+			if (!created && !visible && ((tickCount + f) & 7) != 0) {
+				continue;
+			}
+			Vector3d p = foldedCamera(m, cam);
 			state.quadtree.tryTick(new DhBlockPos2D(Mth.floor(p.x), Mth.floor(p.z)));
 		}
 	}
 
 	public static synchronized void onDataSourceUpdated(FullDataSourceV2 data) {
-		long pos = data.getPos();
-		for (ClientRenderState state : STATES) {
-			if (state != null) {
-				state.quadtree.queuePosToReload(pos);
-			}
-		}
+		reloadPos(data.getPos());
 	}
 
 	public static synchronized void reloadPos(long pos) {
-		for (ClientRenderState state : STATES) {
-			if (state != null) {
+		SeamLayout layout = SeamClient.layout;
+		if (layout == null) {
+			for (ClientRenderState state : STATES) {
+				if (state != null) {
+					state.quadtree.queuePosToReload(pos);
+				}
+			}
+			return;
+		}
+		int sx = DhSectionPos.getMinCornerBlockX(pos);
+		int sz = DhSectionPos.getMinCornerBlockZ(pos);
+		int w = DhSectionPos.getBlockWidth(pos);
+		int limit = layout.radius + 32;
+		if (sz + w <= -limit || sz >= limit) {
+			return;
+		}
+		for (int f = 0; f < FACES; f++) {
+			ClientRenderState state = STATES[f];
+			if (state == null) {
+				continue;
+			}
+			int ox = layout.offsetX(f);
+			if (sx + w > ox - limit && sx < ox + limit) {
 				state.quadtree.queuePosToReload(pos);
 			}
 		}
@@ -165,16 +243,26 @@ public final class DhFaces {
 		if (layout == null) {
 			return null;
 		}
-		int f = genFace;
-		genFace = (genFace + 1) % FACES;
-		Vec3 cam = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+		Vec3 cam = refPos(true);
 		int primary = layout.regionOfX(Mth.floor(cam.x));
-		Vector3d p = foldedCamera(layout.motion(f, primary), cam);
-		return new DhBlockPos2D(Mth.floor(p.x), Mth.floor(p.z));
+		boolean includeHidden = (genFace & 7) == 0;
+		for (int attempt = 0; attempt < FACES; attempt++) {
+			int f = genFace % FACES;
+			genFace++;
+			int[] m = layout.motion(f, primary);
+			boolean visible = f == primary || primary < 0 || primary >= FACES
+				|| ((m[4] != -1 || SeamClient.seesOpposite(layout, cam, ClientRenderState.getViewDiameterInBlocks() * 0.5))
+					&& !SeamClient.faceHidden(layout, cam, f));
+			if (visible || includeHidden) {
+				Vector3d p = foldedCamera(m, cam);
+				return new DhBlockPos2D(Mth.floor(p.x), Mth.floor(p.z));
+			}
+		}
+		return new DhBlockPos2D(Mth.floor(cam.x), Mth.floor(cam.z));
 	}
 
 	/** Keeps only LOD sections that overlap the face region owned by {@code handler}. */
-	public static void filterSections(RenderBufferHandler handler, java.util.ArrayList<LodRenderSection> sections) {
+	public static synchronized void filterSections(RenderBufferHandler handler, java.util.ArrayList<LodRenderSection> sections) {
 		SeamLayout layout = SeamClient.layout;
 		if (layout == null || sections.isEmpty()) {
 			return;
@@ -224,7 +312,7 @@ public final class DhFaces {
 		spaceState = null;
 	}
 
-	public static void renderSecondary(
+	public static synchronized void renderSecondary(
 		LodRenderer renderer, IDhApiTerrainRenderer terrainRenderer, RenderParam param, EDhApiTerrainRenderPass pass,
 		Operation<Void> original
 	) {
@@ -232,9 +320,6 @@ public final class DhFaces {
 		if (layout == null) {
 			return;
 		}
-		Vec3 cam = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
-		int primary = layout.regionOfX(Mth.floor(cam.x));
-
 		DhApiMat4f origDhMv = new DhApiMat4f(param.dhModelViewMatrix);
 		DhApiMat4f origDhMvmProj = new DhApiMat4f(param.dhMvmProjMatrix);
 		DhApiMat4f origDhInvMvmProj = new DhApiMat4f(param.dhInverseMvmProjectionMatrix);
@@ -242,6 +327,8 @@ public final class DhFaces {
 		DhApiMat4f origMcInvMvmProj = new DhApiMat4f(param.mcInverseMvmProjectionMatrix);
 		DhVec3d origCam = new DhVec3d(param.exactCameraPosition);
 		RenderBufferHandler origHandler = param.renderBufferHandler;
+		Vec3 cam = new Vec3(origCam.x, origCam.y, origCam.z);
+		int primary = layout.regionOfX(Mth.floor(cam.x));
 
 		boolean useIris = SeamClient.IRIS;
 		boolean bindFaceLightmap = !useIris && FaceLightmaps.ready();
@@ -265,7 +352,7 @@ public final class DhFaces {
 					continue;
 				}
 				Vector3d p = foldedCamera(m, cam);
-				DhMat4f turn = dhTurn(f, m);
+				DhMat4f turn = dhTurn(f, primary, m);
 
 				param.exactCameraPosition.set(p.x, p.y, p.z);
 				param.dhModelViewMatrix.set(origDhMv);
@@ -298,9 +385,16 @@ public final class DhFaces {
 					GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, FaceLightmaps.textureId(f, prevBoundTex0));
 				}
 
+				activeRenderFace = f;
+				secondaryRender = true;
+				activeRenderCamX = p.x;
+				activeRenderCamY = p.y;
+				activeRenderCamZ = p.z;
 				original.call(renderer, terrainRenderer, state.renderBufferHandler, param, pass);
 			}
 		} finally {
+			activeRenderFace = -1;
+			secondaryRender = false;
 			param.dhModelViewMatrix.set(origDhMv);
 			param.dhMvmProjMatrix.set(origDhMvmProj);
 			param.dhInverseMvmProjectionMatrix.set(origDhInvMvmProj);
@@ -320,7 +414,15 @@ public final class DhFaces {
 		}
 	}
 
-	private static DhMat4f dhTurn(int face, int[] m) {
+	private static DhMat4f dhTurn(int face, int primary, int[] m) {
+		if (turnsPrimary != primary) {
+			java.util.Arrays.fill(TURNS, null);
+			turnsPrimary = primary;
+		}
+		DhMat4f cached = TURNS[face];
+		if (cached != null) {
+			return cached;
+		}
 		Matrix4f turn = new Matrix4f(m[0], m[3], m[6], 0, m[1], m[4], m[7], 0, m[2], m[5], m[8], 0, 0, 0, 0, 1);
 		DhMat4f converted = McObjectConverter_neoforge.convert(turn);
 		TURNS[face] = converted;
