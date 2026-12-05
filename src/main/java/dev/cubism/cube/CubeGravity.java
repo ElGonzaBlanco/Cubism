@@ -46,6 +46,37 @@ public final class CubeGravity {
 	}
 
 	/**
+	 * Effective altitude along the beveled-cube SDF equipotential through {@code (x, y, z)} so atmospheric
+	 * pressure and buoyancy gradients align with {@code -airGravity} around edges and corners.
+	 */
+	public double levelHeight(double x, double y, double z) {
+		int bx = Mth.floor(x);
+		int bz = Mth.floor(z);
+		double cx;
+		double cy;
+		double cz;
+		if (this.layout.inSpace(bx, bz)) {
+			Vec3 p = this.layout.cubeOffset(SeamLayout.SPACE, x, y, z);
+			cx = p.x;
+			cy = p.y;
+			cz = p.z;
+		} else if (this.layout.inRegion(bx, bz)) {
+			cx = x - this.layout.offsetX(this.layout.faceIndexAt(bx)) - 0.5;
+			cy = y - this.layout.centerY - 0.5;
+			cz = z - 0.5;
+		} else {
+			return y;
+		}
+		double radius = this.turnRadius();
+		double core = levelCore(Math.abs(cx), Math.abs(cy), Math.abs(cz), radius);
+		double dx = cx - Math.clamp(cx, -core, core);
+		double dy = cy - Math.clamp(cy, -core, core);
+		double dz = cz - Math.clamp(cz, -core, core);
+		double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+		return this.layout.centerY + 0.5 + core + dist;
+	}
+
+	/**
 	 * The direction of gravity in the air at a continuous storage position, or null where it is straight down. It is
 	 * the inward normal of the level through the position, one of a nested family of boxes with rounded edges, so the
 	 * field is continuous everywhere, also across the diagonals, and a jump off an edge arcs onto the next face. On a
