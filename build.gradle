@@ -96,6 +96,7 @@ dependencies {
 	compileOnly "maven.modrinth:xaeros-world-map:SnQ4SoDe"
 	compileOnly "maven.modrinth:lithostitched:cZu4cHY3"
 	compileOnly "maven.modrinth:do-a-barrel-roll:Zj604q5O"
+	compileOnly "maven.modrinth:distanthorizons:NDESCE0g"
 }
 
 processResources {

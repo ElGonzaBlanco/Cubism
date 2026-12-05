@@ -39,7 +39,7 @@ public final class CubeShaderPatch {
 	};
 	/** The programs that draw the ground and what stands on it. They take the rounded up at each point. */
 	private static final String[] POINT_UP_PROGRAMS = {
-		"gbuffers_terrain", "gbuffers_water", "gbuffers_block", "gbuffers_entities", "gbuffers_textured", "gbuffers_basic", "voxy_opaque", "voxy_translucent"
+		"gbuffers_terrain", "gbuffers_water", "gbuffers_block", "gbuffers_entities", "gbuffers_textured", "gbuffers_basic", "voxy_opaque", "voxy_translucent", "dh_terrain", "dh_water"
 	};
 
 	/**
@@ -288,7 +288,11 @@ public final class CubeShaderPatch {
 		        vec3 cubismPointUp() {
 		            if (cubism_active == 0) return normalize(gbufferModelView[1].xyz);
 		            vec4 clip = vec4(vec3(gl_FragCoord.xy / vec2(viewWidth, viewHeight), gl_FragCoord.z) * 2.0 - 1.0, 1.0);
-		            vec4 view = gbufferProjectionInverse * clip;
+		            #ifdef CUBISM_DH
+		                vec4 view = dhProjectionInverse * clip;
+		            #else
+		                vec4 view = gbufferProjectionInverse * clip;
+		            #endif
 		            return cubismUpAtView(view.xyz / view.w);
 		        }
 		    #elif defined CUBISM_POINT_UP && defined VERTEX_SHADER
@@ -638,6 +642,34 @@ public final class CubeShaderPatch {
 		if (name.endsWith(MAIN_FOG) || name.endsWith("/program/gbuffers_terrain.glsl") || name.endsWith("/program/gbuffers_water.glsl")) {
 			source = source.replace("max(length(playerPos.xz), abs(playerPos.y))", "cubismBorderDist(playerPos)");
 		}
+		if (name.endsWith("/program/dh_terrain.glsl")) {
+			source = source.replace("max(length(playerPosAlt.xz), abs(playerPosAlt.y))", "cubismBorderDist(playerPosAlt)")
+				.replace("    float lViewPos = length(playerPos);\n",
+					"""
+					    if (cubism_active != 0) {
+					        vec3 cubismCube = (cubism_cubeFromView * vec4(viewPos, 1.0)).xyz;
+					        vec3 cubismFaceUp = mat3(cubism_cubeFromFeet) * cubismTurn(vec3(0.0, 1.0, 0.0));
+					        vec3 cubismLat = abs(cubismCube) * (vec3(1.0) - abs(cubismFaceUp));
+					        if (max(abs(cubismCube.x), max(abs(cubismCube.y), abs(cubismCube.z))) > cubism_core + 96.0
+					            || dot(cubismCube, cubismFaceUp) < max(cubismLat.x, max(cubismLat.y, cubismLat.z)) - 0.5) discard;
+					    }
+					    float lViewPos = length(playerPos);
+					""");
+		}
+		if (name.endsWith("/program/dh_water.glsl")) {
+			source = source.replace("max(length(playerPos.xz), abs(playerPos.y) * 2.0)", "cubismBorderDist(playerPos)")
+				.replace("    vec3 nViewPos = normalize(viewPos);\n",
+					"""
+					    if (cubism_active != 0) {
+					        vec3 cubismCube = (cubism_cubeFromView * vec4(viewPos, 1.0)).xyz;
+					        vec3 cubismFaceUp = mat3(cubism_cubeFromFeet) * cubismTurn(vec3(0.0, 1.0, 0.0));
+					        vec3 cubismLat = abs(cubismCube) * (vec3(1.0) - abs(cubismFaceUp));
+					        if (max(abs(cubismCube.x), max(abs(cubismCube.y), abs(cubismCube.z))) > cubism_core + 33.0
+					            || dot(cubismCube, cubismFaceUp) < max(cubismLat.x, max(cubismLat.y, cubismLat.z)) - 0.5) discard;
+					    }
+					    vec3 nViewPos = normalize(viewPos);
+					""");
+		}
 		if (name.endsWith(MAIN_FOG) || name.endsWith("/program/deferred1.glsl")) {
 			// The fog thickens toward the ground. Its height must follow the cube, or the ground of the camera face
 			// cuts the sky along a plane that turns at each crossing.
@@ -749,7 +781,8 @@ public final class CubeShaderPatch {
 		}
 		for (String program : POINT_UP_PROGRAMS) {
 			if (name.endsWith("/program/" + program + ".glsl")) {
-				return "#define CUBISM_POINT_UP\n" + source.replace(UP, "upVec = cubismPointUp();");
+				String dhDefine = program.startsWith("dh_") ? "#define CUBISM_DH\n" : "";
+				return "#define CUBISM_POINT_UP\n" + dhDefine + source.replace(UP, "upVec = cubismPointUp();");
 			}
 		}
 		for (String program : CAMERA_UP_PROGRAMS) {

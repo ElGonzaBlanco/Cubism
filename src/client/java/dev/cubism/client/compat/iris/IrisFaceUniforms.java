@@ -29,6 +29,10 @@ public final class IrisFaceUniforms {
 
 	private IrisFaceUniforms() {}
 
+	public static int @Nullable [] activeMotion() {
+		return motion;
+	}
+
 	public static void beginFace(int[] faceMotion) {
 		motion = faceMotion;
 		// The backend binds a pipeline, and Iris sets up its program, only when the pipeline changes. Sodium draws the
