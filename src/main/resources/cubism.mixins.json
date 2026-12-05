@@ -2,6 +2,7 @@
 	"required": true,
 	"package": "dev.cubism.mixin",
 	"compatibilityLevel": "JAVA_21",
+	"plugin": "dev.cubism.mixin.CubismMixinPlugin",
 	"mixins": [
 		"block.CollectingNeighborUpdaterMixin",
 		"block.CollectingShapeUpdateMixin",
@@ -79,6 +80,7 @@
 		"tracking.ChunkMapAccessor",
 		"tracking.ChunkMapMixin",
 		"tracking.ChunkMapTrackedEntityMixin",
+		"tracking.PlayerListBroadcastMixin",
 		"tracking.PlayerListMixin",
 		"tracking.ServerGamePacketListenerImplMixin",
 		"worldgen.AboveBottomAnchorMixin",

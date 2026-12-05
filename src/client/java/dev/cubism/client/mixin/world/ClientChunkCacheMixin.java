@@ -121,6 +121,9 @@ public abstract class ClientChunkCacheMixin {
 
 	@Unique
 	private boolean cubism$isSeamChunk(int chunkX, int chunkZ) {
+		if (SeamClient.SABLE && dev.cubism.client.compat.sable.SableLink.isPlotChunk(this.level, chunkX, chunkZ)) {
+			return false;
+		}
 		return SeamClient.isSeamChunk(chunkX, chunkZ, this.centerX, this.centerZ, this.storageRadius);
 	}
 

@@ -172,7 +172,7 @@ public abstract class EntityMixin implements GravityEntityAccess {
 	@WrapOperation(method = "pick", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;clip(Lnet/minecraft/world/level/ClipContext;)Lnet/minecraft/world/phys/BlockHitResult;"))
 	private BlockHitResult cubism$pickAcrossSeams(Level level, ClipContext context, Operation<BlockHitResult> original) {
 		SeamLayout layout = SeamLayout.of(level);
-		return layout == null ? original.call(level, context) : SeamInteraction.clip(level, layout, context);
+		return layout == null ? original.call(level, context) : SeamInteraction.clip(level, layout, context, () -> original.call(level, context));
 	}
 
 	/*

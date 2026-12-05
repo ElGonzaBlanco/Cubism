@@ -1,0 +1,23 @@
+{
+	"required": true,
+	"minVersion": "0.8",
+	"package": "dev.cubism.compat.sable.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"plugin": "dev.cubism.compat.CompatMixinPlugin",
+	"mixins": [
+		"ActiveSableCompanionMixin",
+		"PhysicsChunkTicketManagerMixin",
+		"SablePlayerEdgeMixin",
+		"SablePlayerListMixin",
+		"SableReachMixin",
+		"SableServerGamePacketMixin",
+		"SableServerPlayerMixin",
+		"ServerboundMovePlayerPacketAccessor",
+		"SubLevelEntityCollisionMixin",
+		"SubLevelPhysicsSystemMixin",
+		"SubLevelTrackingSystemMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

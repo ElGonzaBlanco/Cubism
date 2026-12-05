@@ -86,6 +86,22 @@ public final class SeamFaces {
 		return primary;
 	}
 
+	public static boolean isDrawn(int face) {
+		return face >= 0 && face < FACES && drawn[face];
+	}
+
+	public static int[] faceMotion(int face) {
+		return motion[face];
+	}
+
+	public static Vector3d facePosition(int face) {
+		return position[face];
+	}
+
+	public static Matrix4f turnMatrixFor(int face, int[] m) {
+		return turnMatrix(face, m);
+	}
+
 	public static void start(ClientLevel newLevel, int distance, SortBehavior sort, int face) {
 		level = newLevel;
 		renderDistance = distance;

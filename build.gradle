@@ -99,6 +99,13 @@ dependencies {
 	compileOnly "maven.modrinth:lithostitched:cZu4cHY3"
 	compileOnly "maven.modrinth:do-a-barrel-roll:Zj604q5O"
 	compileOnly "maven.modrinth:distanthorizons:NDESCE0g"
+	compileOnly files("run/mods/sable-neoforge-1.21.1-2.0.6.jar")
+	compileOnly files(provider {
+		zipTree("run/mods/sable-neoforge-1.21.1-2.0.6.jar").matching {
+			include 'META-INF/jarjar/sable-companion-common-*.jar'
+			include 'META-INF/jarjar/veil-neoforge-*.jar'
+		}.files
+	})
 }
 
 processResources {

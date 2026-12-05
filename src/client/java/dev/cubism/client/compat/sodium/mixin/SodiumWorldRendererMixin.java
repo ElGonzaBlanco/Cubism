@@ -1,8 +1,11 @@
 package dev.cubism.client.compat.sodium.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.ref.LocalBooleanRef;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.cubism.client.SeamClient;
+import dev.cubism.client.compat.sable.SableLink;
 import dev.cubism.client.compat.sodium.SeamFaces;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import net.caffeinemc.mods.sodium.client.SodiumClientMod;
@@ -62,7 +65,11 @@ public abstract class SodiumWorldRendererMixin {
 		SeamFaces.start(this.level, this.renderDistance, sort, face);
 		this.renderSectionManager = SeamFaces.manager(face);
 		ChunkTracker tracker = ChunkTrackerHolder.get(this.level);
-		ChunkTracker.forEachChunk(tracker.getReadyChunks(), (x, z) -> SeamFaces.manager(SeamFaces.faceOfChunk(x)).onChunkAdded(x, z));
+		ChunkTracker.forEachChunk(tracker.getReadyChunks(), (x, z) -> {
+			if (!SeamClient.SABLE || !SableLink.isPlotChunk(this.level, x, z)) {
+				SeamFaces.manager(SeamFaces.faceOfChunk(x)).onChunkAdded(x, z);
+			}
+		});
 		ci.cancel();
 	}
 
@@ -78,8 +85,15 @@ public abstract class SodiumWorldRendererMixin {
 		}
 		SeamFaces.forEachManager(RenderSectionManager::beforeSectionUpdates);
 		ChunkTrackerHolder.get(this.level).forEachEvent(
-			(x, z) -> SeamFaces.manager(SeamFaces.faceOfChunk(x)).onChunkAdded(x, z),
 			(x, z) -> {
+				if (!SeamClient.SABLE || !SableLink.isPlotChunk(this.level, x, z)) {
+					SeamFaces.manager(SeamFaces.faceOfChunk(x)).onChunkAdded(x, z);
+				}
+			},
+			(x, z) -> {
+				if (SeamClient.SABLE && SableLink.isPlotChunk(this.level, x, z)) {
+					return;
+				}
 				RenderSectionManager manager = SeamFaces.existing(SeamFaces.faceOfChunk(x));
 				if (manager != null) {
 					manager.onChunkRemoved(x, z);
@@ -131,17 +145,22 @@ public abstract class SodiumWorldRendererMixin {
 		}
 	}
 
-	@Inject(method = "scheduleRebuildForChunk", at = @At("HEAD"), cancellable = true)
-	private void cubism$routeRebuild(int x, int y, int z, boolean playerChanged, CallbackInfo ci) {
-		if (SeamFaces.active()) {
+	// Wrap the rebuild call instead of cancelling at HEAD so other mods' TAIL hooks (e.g. Sable sublevels) still run.
+	@WrapOperation(
+		method = "scheduleRebuildForChunk",
+		at = @At(value = "INVOKE", target = "Lnet/caffeinemc/mods/sodium/client/render/chunk/RenderSectionManager;scheduleRebuild(IIIZ)V")
+	)
+	private void cubism$routeRebuild(RenderSectionManager manager, int x, int y, int z, boolean playerChanged, Operation<Void> original) {
+		if (SeamFaces.active() && (!SeamClient.SABLE || !SableLink.isPlotChunk(this.level, x, z))) {
 			SeamFaces.manager(SeamFaces.faceOfChunk(x)).scheduleRebuild(x, y, z, playerChanged);
-			ci.cancel();
+		} else {
+			original.call(manager, x, y, z, playerChanged);
 		}
 	}
 
 	@Inject(method = "isSectionReady", at = @At("HEAD"), cancellable = true)
 	private void cubism$routeReady(int x, int y, int z, CallbackInfoReturnable<Boolean> cir) {
-		if (SeamFaces.active()) {
+		if (SeamFaces.active() && (!SeamClient.SABLE || !SableLink.isPlotChunk(this.level, x, z))) {
 			RenderSectionManager manager = SeamFaces.existing(SeamFaces.faceOfChunk(x));
 			cir.setReturnValue(manager != null && manager.isSectionBuilt(x, y, z));
 		}

@@ -35,6 +35,12 @@ config="cubism.compat.xaeroworldmap.mixins.json"
 [[mixins]]
 config="cubism.compat.distanthorizons.mixins.json"
 
+[[mixins]]
+config="cubism.compat.sable.mixins.json"
+
+[[mixins]]
+config="cubism.compat.sable.client.mixins.json"
+
 [[dependencies.cubism]]
 modId="neoforge"
 type="required"

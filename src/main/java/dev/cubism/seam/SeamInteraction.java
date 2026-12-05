@@ -1,6 +1,7 @@
 package dev.cubism.seam;
 
 import com.mojang.math.OctahedralGroup;
+import dev.cubism.compat.sable.SableCommonLink;
 import dev.cubism.mixin.entity.EntityAccessor;
 import dev.cubism.cube.SeamLayout;
 import net.minecraft.core.BlockPos;
@@ -21,6 +22,8 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.neoforged.fml.loading.FMLLoader;
 import org.joml.Vector3i;
 import org.jspecify.annotations.Nullable;
 
@@ -63,6 +66,29 @@ public final class SeamInteraction {
 	 * moves there with the face motion, and the hit comes back. So the shape of the block has the orientation that
 	 * the seam rendering shows.
 	 */
+	private static final boolean SABLE_LOADED = FMLLoader.getLoadingModList().getModFileById("sable") != null;
+
+	/** True when Sable is installed and {@code entity} is currently tracking/standing on a sublevel. */
+	public static boolean isTrackingSubLevel(Entity entity) {
+		return SABLE_LOADED && SableCommonLink.isTrackingSubLevel(entity);
+	}
+
+	/** Rotates {@code entity}'s Sable inherited velocity across a seam when Sable is installed. */
+	public static void rotateSableInheritedVelocity(Entity entity, int[] m) {
+		if (SABLE_LOADED) {
+			SableCommonLink.rotateInheritedVelocity(entity, m);
+		}
+	}
+
+	/**
+	 * Raycasts across cube seams, and when Sable is loaded also raycasts Sable sublevels (folding neighbor faces
+	 * into the ray origin's face so out-of-wedge main-world blocks never occlude sublevels) and returns the closer hit.
+	 */
+	public static BlockHitResult clip(Level level, SeamLayout layout, ClipContext context, Supplier<BlockHitResult> originalClip) {
+		BlockHitResult hit = clip(level, layout, context);
+		return SABLE_LOADED ? SableCommonLink.clipSubLevels(level, layout, context, originalClip, hit) : hit;
+	}
+
 	public static BlockHitResult clip(Level level, SeamLayout layout, ClipContext context) {
 		int[] owner = new int[3];
 		return BlockGetter.traverseBlocks(context.getFrom(), context.getTo(), context, (c, pos) -> {
@@ -360,5 +386,11 @@ public final class SeamInteraction {
 			m[3] * v.x + m[4] * v.y + m[5] * v.z,
 			m[6] * v.x + m[7] * v.y + m[8] * v.z
 		);
+	}
+
+	/** Listener position moved into the region of an event at (x, z) for broadcast range checks. */
+	public static Vec3 listenerPosition(Player player, double x, double z) {
+		SeamLayout layout = SeamLayout.of(player.level());
+		return layout == null ? player.position() : intoRegionOf(layout, player.position(), x, z);
 	}
 }

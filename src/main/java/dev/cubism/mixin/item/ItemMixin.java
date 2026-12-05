@@ -37,6 +37,6 @@ public abstract class ItemMixin {
 		SeamLayout layout = SeamLayout.of(level);
 		// A block of another face goes to its owner position, with its face in the owner frame, as the crosshair does.
 		// The item puts its fluid or boat beside that face, and beside the stored position it went to the wrong block.
-		return layout == null ? original.call(level, context) : (BlockHitResult) SeamInteraction.toOwner(layout, SeamInteraction.clip(level, layout, context));
+		return layout == null ? original.call(level, context) : (BlockHitResult) SeamInteraction.toOwner(layout, SeamInteraction.clip(level, layout, context, () -> original.call(level, context)));
 	}
 }

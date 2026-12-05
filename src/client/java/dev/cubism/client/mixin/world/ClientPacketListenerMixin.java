@@ -74,6 +74,13 @@ public abstract class ClientPacketListenerMixin {
 		if (carried != null) {
 			cubism$easeFrom(player, carried, player.getYRot(), player.getXRot(), false);
 		}
+		if (player instanceof LocalPlayer lp && !lp.isPassenger()) {
+			SeamLayout layout = SeamLayout.of(player.level());
+			int[] m = layout == null ? null : SeamInteraction.regionMotion(layout, before.x, before.z, player.getX(), player.getZ());
+			if (m != null) {
+				CubeFlight.crossedByPacket(lp, m);
+			}
+		}
 	}
 
 	@WrapOperation(method = "handleTeleportEntity", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;lerpTo(DDDFFI)V"))
@@ -100,6 +107,9 @@ public abstract class ClientPacketListenerMixin {
 			entity.xo = carried.old().x;
 			entity.yo = carried.old().y;
 			entity.zo = carried.old().z;
+			entity.xOld = carried.old().x;
+			entity.yOld = carried.old().y;
+			entity.zOld = carried.old().z;
 			entity.yRotO = yRot;
 			entity.xRotO = xRot;
 			return;

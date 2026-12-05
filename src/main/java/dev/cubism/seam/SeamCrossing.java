@@ -647,9 +647,35 @@ public final class SeamCrossing {
 	/** Where a crossing to another face puts an entity: its position, velocity and look in the region of that face. */
 	public record Turned(Vec3 position, Vec3 velocity, float yRot, float xRot) {}
 
-	private static DimensionTransition transition(ServerLevel level, SeamLayout layout, Entity entity, int toFace) {
+	public static DimensionTransition transition(ServerLevel level, SeamLayout layout, Entity entity, int toFace) {
 		Turned turned = turned(layout, entity, toFace);
 		return new DimensionTransition(level, turned.position(), turned.velocity(), turned.yRot(), turned.xRot(), DimensionTransition.DO_NOTHING);
+	}
+
+	/** Crosses {@code entity} (and any indirect passengers) into {@code toFace}, returning the crossed root entity. */
+	public static @Nullable Entity crossEntity(ServerLevel level, SeamLayout layout, Entity entity, int toFace) {
+		int fromFace = SeamInteraction.regionFace(layout, entity.getX(), entity.getZ());
+		if (fromFace < 0 || fromFace == toFace) {
+			return entity;
+		}
+		if (toFace == SeamLayout.SPACE) {
+			((GravityEntityAccess) entity).cubism$setSpaceFace(fromFace);
+		}
+		List<Entity> passengers = new ArrayList<>();
+		entity.getIndirectPassengers().forEach(passengers::add);
+		List<DimensionTransition> passengerTransitions = new ArrayList<>(passengers.size());
+		for (Entity passenger : passengers) {
+			passengerTransitions.add(transition(level, layout, passenger, toFace));
+		}
+		Entity moved = entity.changeDimension(transition(level, layout, entity, toFace));
+		stopPath(moved);
+		if (moved != null && !passengers.isEmpty()) {
+			moved.hasImpulse = true;
+		}
+		for (int i = 0; i < passengers.size(); i++) {
+			stopPath(passengers.get(i).changeDimension(passengerTransitions.get(i)));
+		}
+		return moved;
 	}
 
 	public static Turned turned(SeamLayout layout, Entity entity, int toFace) {

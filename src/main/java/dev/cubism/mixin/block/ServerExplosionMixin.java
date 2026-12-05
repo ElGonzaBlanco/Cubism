@@ -83,7 +83,7 @@ public abstract class ServerExplosionMixin {
 	@WrapOperation(method = "getSeenPercent", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;clip(Lnet/minecraft/world/level/ClipContext;)Lnet/minecraft/world/phys/BlockHitResult;"))
 	private static BlockHitResult cubism$exposureRayAcrossSeam(Level level, ClipContext context, Operation<BlockHitResult> original) {
 		SeamLayout layout = SeamLayout.of(level);
-		return layout == null ? original.call(level, context) : SeamInteraction.clip(level, layout, context);
+		return layout == null ? original.call(level, context) : SeamInteraction.clip(level, layout, context, () -> original.call(level, context));
 	}
 
 	@WrapOperation(method = "explode", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;setDeltaMovement(Lnet/minecraft/world/phys/Vec3;)V"))

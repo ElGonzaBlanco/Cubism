@@ -798,7 +798,7 @@ public final class CubeFlight {
 	 */
 	private static void cross(LocalPlayer player, boolean flies) {
 		SeamLayout layout = SeamLayout.of(player.level());
-		if (layout == null) {
+		if (layout == null || !flies && SeamInteraction.isTrackingSubLevel(player)) {
 			return;
 		}
 		// A ridden vehicle carries the player over, as the player alone would cross.
@@ -862,9 +862,6 @@ public final class CubeFlight {
 	private static void turnPlayer(LocalPlayer player, int[] m, SeamCrossing.Turned turned) {
 		Vector3f oldLook = turnLook(m, look(player.yRotO, player.xRotO));
 		turnBody(player, m, turned);
-		// The chunk cache sorts chunks into the vanilla and the seam store by this center. The server moves it only when
-		// it follows the crossing, and until then the chunks of the new region would be seam chunks.
-		((ClientLevel) player.level()).getChunkSource().updateViewCenter(SectionPos.blockToSectionCoord(player.getX()), SectionPos.blockToSectionCoord(player.getZ()));
 		// The hand sways behind the look. It keeps the same lag behind the turned look, or it swings at the crossing.
 		float yRot = player.getYRot();
 		float xRot = player.getXRot();
@@ -882,18 +879,22 @@ public final class CubeFlight {
 		player.setXRot(turned.xRot());
 		player.yRotO = yaw(oldLook, turned.yRot());
 		player.xRotO = pitch(oldLook);
-		screenUp.set(turnLook(m, screenUp));
-		// A rider crosses when the packet of its vehicle comes, between two ticks, and the frames until the next tick
-		// blend from the last screen up. Unturned, it rolled the view about 30 degrees, and the seam correction held that
-		// roll and the light of entities and the held item that turns with it, then eased it out.
-		screenUpO.set(turnLook(m, screenUpO));
-		syncedLook.set(look(player.getYRot(), player.getXRot()));
-		((TurnableAvatarState) player).cubism$turn(m, player.getBbHeight() / 2.0);
+		crossedByPacket(player, m);
 		if (LoadTrace.active()) {
 			RECENT_TICKS.forEach(LoadTrace::event);
 			RECENT_TICKS.clear();
 			traceTicksLeft = 30;
 		}
+	}
+
+	/** Updates chunk view center, camera orientation helpers, and Sable inherited velocity after a crossing packet. */
+	public static void crossedByPacket(LocalPlayer player, int[] m) {
+		((ClientLevel) player.level()).getChunkSource().updateViewCenter(SectionPos.blockToSectionCoord(player.getX()), SectionPos.blockToSectionCoord(player.getZ()));
+		screenUp.set(turnLook(m, screenUp));
+		screenUpO.set(turnLook(m, screenUpO));
+		syncedLook.set(look(player.getYRot(), player.getXRot()));
+		((TurnableAvatarState) player).cubism$turn(m, player.getBbHeight() / 2.0);
+		SeamInteraction.rotateSableInheritedVelocity(player, m);
 	}
 
 	/** The camera rotation that vanilla, with the roll of the Do a Barrel Roll mod, shows for a look in the face frame. */

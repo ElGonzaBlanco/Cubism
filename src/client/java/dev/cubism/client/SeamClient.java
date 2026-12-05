@@ -12,6 +12,7 @@ public final class SeamClient {
 	/** True when Sodium draws the terrain. Sodium replaces the vanilla section renderer that the seam renderer hooks. */
 	public static final boolean SODIUM = net.neoforged.fml.ModList.get().isLoaded("sodium");
 	public static final boolean IRIS = net.neoforged.fml.ModList.get().isLoaded("iris");
+	public static final boolean SABLE = net.neoforged.fml.ModList.get().isLoaded("sable");
 	public static final boolean VOXY = net.neoforged.fml.ModList.get().isLoaded("voxy");
 	public static final boolean ENTITY_CULLING = net.neoforged.fml.ModList.get().isLoaded("entityculling");
 	/** The seam layout of the level the client plays in, or null when the level has no seams. */
