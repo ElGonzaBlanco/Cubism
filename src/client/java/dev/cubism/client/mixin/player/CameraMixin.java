@@ -118,17 +118,6 @@ public abstract class CameraMixin {
 		this.cubism$frameRotation.set(this.cubism$smoothedCorrection(now).mul(airTurn));
 		this.cubism$eyeFrame.set(this.cubism$smoothedCorrection(now));
 		SeamClient.lightFrame.set(this.cubism$smoothedCorrection(now).mul(this.cubism$view).mul(cubism$lightTwist(this.entity, this.cubism$view, partialTicks)));
-		if (dev.cubism.client.compat.sable.SableClientRender.debugCameraFrames > 0) {
-			dev.cubism.client.compat.sable.SableClientRender.debugCameraFrames--;
-			org.slf4j.LoggerFactory.getLogger("cubism-sable").info(
-				"  camFrame rem={} yRot={} xRot={} camRot=({},{},{},{}) corrDeg={} frameRot=({},{},{},{})",
-				dev.cubism.client.compat.sable.SableClientRender.debugCameraFrames,
-				String.format("%.1f", this.entity.getYRot()), String.format("%.1f", this.entity.getXRot()),
-				String.format("%.3f", this.rotation.x), String.format("%.3f", this.rotation.y), String.format("%.3f", this.rotation.z), String.format("%.3f", this.rotation.w),
-				String.format("%.1f", Math.toDegrees(this.cubism$correction.angle())),
-				String.format("%.3f", this.cubism$frameRotation.x), String.format("%.3f", this.cubism$frameRotation.y), String.format("%.3f", this.cubism$frameRotation.z), String.format("%.3f", this.cubism$frameRotation.w)
-			);
-		}
 	}
 
 	@Unique

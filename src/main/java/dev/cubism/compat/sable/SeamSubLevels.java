@@ -32,13 +32,10 @@ import org.joml.Quaterniond;
 import org.joml.Vector3d;
 import org.joml.Vector3dc;
 import org.jspecify.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -51,9 +48,7 @@ import java.util.WeakHashMap;
  * Crosses Sable sublevels across cube face seams with the same rigid motion as Cubism's entity crossing.
  */
 public final class SeamSubLevels {
-	private static final Logger LOGGER = LoggerFactory.getLogger("cubism-sable");
 	private static final double PREWARM_LEAD = 48.0;
-	private static final Map<java.util.UUID, Integer> POST_CROSS_LOG_STEPS = Collections.synchronizedMap(new HashMap<>());
 	private record ConstraintEdge(ServerSubLevel a, ServerSubLevel b, PhysicsConstraintHandle handle) {}
 	private static final Map<PhysicsPipeline, List<ConstraintEdge>> CONSTRAINTS = Collections.synchronizedMap(new WeakHashMap<>());
 
@@ -231,7 +226,6 @@ public final class SeamSubLevels {
 				}
 			}
 
-			long startNs = System.nanoTime();
 			int[] m = layout.motion(region, target);
 			Quaterniond rot = new Matrix3d(
 				m[0], m[3], m[6],
@@ -265,12 +259,6 @@ public final class SeamSubLevels {
 				subLevel.updateLastPose();
 				subLevel.updateBoundingBox();
 				subLevel.forceUpdateGlobalBounds();
-				if (subLevel == group.getFirst()) {
-					POST_CROSS_LOG_STEPS.put(subLevel.getUniqueId(), 15);
-					LOGGER.info("  crossOrient angVel=({},{},{}) newOrient=({},{},{},{})",
-						String.format("%.3f", angVel.x), String.format("%.3f", angVel.y), String.format("%.3f", angVel.z),
-						String.format("%.3f", newOrient.x), String.format("%.3f", newOrient.y), String.format("%.3f", newOrient.z), String.format("%.3f", newOrient.w));
-				}
 			}
 
 			// Carry entities standing on, riding, or inside the sublevel across the seam atomically.
@@ -280,7 +268,6 @@ public final class SeamSubLevels {
 			}
 			for (ServerPlayer sp : seatedPlayers) {
 				int spFace = SeamInteraction.regionFace(layout, sp.getX(), sp.getZ());
-				double spX0 = sp.getX(), spY0 = sp.getY(), spZ0 = sp.getZ();
 				if (spFace == target) {
 					for (ServerSubLevel subLevel : group) {
 						PacketDistributor.sendToPlayer(sp, new CubeNetworking.SubLevelCrossPayload(subLevel.getUniqueId(), region, target, false));
@@ -299,9 +286,6 @@ public final class SeamSubLevels {
 					sp.absMoveTo(firstNewPos.x, firstNewPos.y, firstNewPos.z, sp.getYRot(), sp.getXRot());
 				}
 				sp.connection.resetPosition();
-				LOGGER.info("  seatedPlayer spFace={} ({},{},{}) -> ({},{},{})",
-					spFace, String.format("%.1f", spX0), String.format("%.1f", spY0), String.format("%.1f", spZ0),
-					String.format("%.1f", sp.getX()), String.format("%.1f", sp.getY()), String.format("%.1f", sp.getZ()));
 				for (int idx = 0; idx < group.size(); idx++) {
 					PacketDistributor.sendToPlayer(sp, new CubeNetworking.SubLevelCrossPayload(group.get(idx).getUniqueId(), region, target, idx == 0));
 				}
@@ -313,23 +297,6 @@ public final class SeamSubLevels {
 					}
 				}
 			}
-			long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
-			if (seatedPlayers.isEmpty() && riders.isEmpty()) {
-				for (ServerPlayer sp : level.players()) {
-					Entity root = sp.getRootVehicle();
-					LOGGER.info("  unmatchedPlayer name={} pass={} root={} rootPos=({},{},{}) spPos=({},{},{})",
-						sp.getScoreboardName(), sp.isPassenger(), root.getType().toShortString(),
-						String.format("%.1f", root.getX()), String.format("%.1f", root.getY()), String.format("%.1f", root.getZ()),
-						String.format("%.1f", sp.getX()), String.format("%.1f", sp.getY()), String.format("%.1f", sp.getZ()));
-				}
-			}
-			LOGGER.info(
-				"crossFaces: group={} anchor={} {}->{} ({}, {}, {}) -> ({}, {}, {}) riders={} seated={} elapsedMs={}",
-				group.size(), group.getFirst().getUniqueId(), region, target,
-				String.format("%.1f", anchorPos.x), String.format("%.1f", anchorPos.y), String.format("%.1f", anchorPos.z),
-				String.format("%.1f", firstNewPos.x), String.format("%.1f", firstNewPos.y), String.format("%.1f", firstNewPos.z),
-				riders.size(), seatedPlayers.size(), elapsedMs
-			);
 		}
 	}
 
@@ -378,24 +345,6 @@ public final class SeamSubLevels {
 			deltaV.set(dir.x * scale, (dir.y + 1.0) * scale, dir.z * scale);
 			if (deltaV.lengthSquared() > 1.0E-12) {
 				pipeline.addLinearAndAngularVelocity(subLevel, deltaV, deltaOmega.zero());
-			}
-			Integer remSteps = POST_CROSS_LOG_STEPS.get(subLevel.getUniqueId());
-			if (remSteps != null && remSteps > 0) {
-				if (remSteps == 1) {
-					POST_CROSS_LOG_STEPS.remove(subLevel.getUniqueId());
-				} else {
-					POST_CROSS_LOG_STEPS.put(subLevel.getUniqueId(), remSteps - 1);
-				}
-				Pose3d lp = subLevel.logicalPose();
-				Vector3d curVel = pipeline.getLinearVelocity(subLevel, new Vector3d());
-				Vector3d curAng = pipeline.getAngularVelocity(subLevel, new Vector3d());
-				LOGGER.info("  postGrav rem={} pos=({},{},{}) orient=({},{},{},{}) vel=({},{},{}) angVel=({},{},{}) dOmega=({},{},{})",
-					remSteps,
-					String.format("%.1f", lp.position().x()), String.format("%.1f", lp.position().y()), String.format("%.1f", lp.position().z()),
-					String.format("%.3f", lp.orientation().x()), String.format("%.3f", lp.orientation().y()), String.format("%.3f", lp.orientation().z()), String.format("%.3f", lp.orientation().w()),
-					String.format("%.2f", curVel.x), String.format("%.2f", curVel.y), String.format("%.2f", curVel.z),
-					String.format("%.3f", curAng.x), String.format("%.3f", curAng.y), String.format("%.3f", curAng.z),
-					String.format("%.4f", deltaOmega.x), String.format("%.4f", deltaOmega.y), String.format("%.4f", deltaOmega.z));
 			}
 		}
 	}

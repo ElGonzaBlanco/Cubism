@@ -33,8 +33,6 @@ import org.joml.Quaterniond;
 import org.joml.Vector3d;
 import org.joml.Vector3dc;
 import org.jspecify.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -43,9 +41,7 @@ import java.util.List;
  * Culls and renders Sable {@link ClientSubLevel}s across visible cube faces using {@link SeamFaces}'s folded transforms.
  */
 public final class SableClientRender {
-	private static final Logger LOGGER = LoggerFactory.getLogger("cubism-sable");
 	public static boolean folding;
-	public static int debugCameraFrames;
 
 	private SableClientRender() {}
 
@@ -237,7 +233,6 @@ public final class SableClientRender {
 			return;
 		}
 		ClientSubLevel targetSub = SubLevelContainer.getContainer(level).getSubLevel(payload.subLevelId()) instanceof ClientSubLevel s ? s : null;
-		LOGGER.info("client handleCross: sub={} {}->{} found={} seated={}", payload.subLevelId(), fromFace, toFace, targetSub != null, payload.seated());
 		if (targetSub != null) {
 			Vector3dc p = targetSub.logicalPose().position();
 			int subFace = layout.regionAt(Mth.floor(p.x()), Mth.floor(p.z()));
@@ -278,10 +273,6 @@ public final class SableClientRender {
 				player.setDeltaMovement(turned.velocity());
 				level.getChunkSource().updateViewCenter(SectionPos.blockToSectionCoord(player.getX()), SectionPos.blockToSectionCoord(player.getZ()));
 				CubeFlight.crossedByPacket(player, m);
-				debugCameraFrames = 6;
-				LOGGER.info("  client player moved to ({}, {}, {}) playerFace={} keptRot=({},{})",
-					String.format("%.1f", player.getX()), String.format("%.1f", player.getY()), String.format("%.1f", player.getZ()), playerFace,
-					String.format("%.1f", player.getYRot()), String.format("%.1f", player.getXRot()));
 			}
 		}
 	}
