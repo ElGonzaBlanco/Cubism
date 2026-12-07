@@ -226,9 +226,46 @@ public final class CubeSky {
 		CubeTime.State time = ((CubeTimeLevel) level).cubism$cubeTime();
 		active = layout != null && time != null;
 		if (!active) {
+			orbit = 0.0F;
+			fogClear = 0.0F;
 			return;
 		}
 		PlanetView.prepare();
+		radius = layout.radius;
+		double[] up = CubeTime.surfaceNormal(layout, body.x, body.y, body.z);
+		SURFACE_UP.set((float) up[0], (float) up[1], (float) up[2]).normalize();
+		TILT.rotation(new Quaternionf().rotationTo(SURFACE_UP, new Vector3f(0.0F, 1.0F, 0.0F)));
+		core = layout.radius - CubeTime.EDGE_BLEND;
+		centerY = layout.centerY;
+
+		int face = layout.regionOfX(Mth.floor(camera.x));
+		int[] m = layout.rotation(face);
+		FRAME.identity();
+		for (int row = 0; row < 3; row++) {
+			for (int column = 0; column < 3; column++) {
+				FRAME.setRowColumn(row, column, m[row * 3 + column]);
+			}
+		}
+		double x = camera.x - layout.offsetX(face) - 0.5;
+		double y = camera.y - layout.centerY - 0.5;
+		double z = camera.z - 0.5;
+		long cameraTicks = Math.floorMod((long) ticks + CubeTime.offsetTicks(layout, body.x, body.y, body.z), CubeTime.DAY_TICKS);
+		double cubeX = m[0] * x + m[1] * y + m[2] * z;
+		double cubeY = m[3] * x + m[4] * y + m[5] * z;
+		double cubeZ = m[6] * x + m[7] * y + m[8] * z;
+		FRAME.setColumn(3, new Vector4f((float) cubeX, (float) cubeY, (float) cubeZ, cameraTicks));
+		double over = Math.sqrt(sq(cubeX - Math.clamp(cubeX, -core, core)) + sq(cubeY - Math.clamp(cubeY, -core, core))
+			+ sq(cubeZ - Math.clamp(cubeZ, -core, core))) - CubeTime.EDGE_BLEND - ORBIT_START;
+		orbit = (float) Mth.smoothstep(Mth.clamp(over / ORBIT_SPAN, 0.0, 1.0));
+		double aboveAir = over + ORBIT_START - (layout.stratosphereTop() - layout.radius);
+		double ax = Math.abs(cubeX);
+		double ay = Math.abs(cubeY);
+		double az = Math.abs(cubeZ);
+		double side = Math.max(Math.min(ax, ay), Math.min(Math.max(ax, ay), az));
+		double toSide = side - layout.sideSpaceLevel() + 4.0 + FOG_CLEAR_SPAN;
+		fogClear = (float) Mth.smoothstep(Mth.clamp(Math.max(aboveAir, toSide) / FOG_CLEAR_SPAN, 0.0, 1.0));
+		CUBE_FROM_FEET.set(FRAME).m33(1.0F);
+
 		Vec3 sample = layout.ownerStorage(camera);
 		Vec3 planet = new Vec3(layout.offsetX(0) + 0.5, layout.centerY + layout.radius, 0.5);
 		DynamicTexture texture = table;
@@ -283,40 +320,6 @@ public final class CubeSky {
 		}
 		texture.upload();
 		starMax = Math.max(maxStars, 0.01F);
-		radius = layout.radius;
-		double[] up = CubeTime.surfaceNormal(layout, body.x, body.y, body.z);
-		SURFACE_UP.set((float) up[0], (float) up[1], (float) up[2]).normalize();
-		TILT.rotation(new Quaternionf().rotationTo(SURFACE_UP, new Vector3f(0.0F, 1.0F, 0.0F)));
-		core = layout.radius - CubeTime.EDGE_BLEND;
-		centerY = layout.centerY;
-
-		int face = layout.regionOfX(Mth.floor(camera.x));
-		int[] m = layout.rotation(face);
-		FRAME.identity();
-		for (int row = 0; row < 3; row++) {
-			for (int column = 0; column < 3; column++) {
-				FRAME.setRowColumn(row, column, m[row * 3 + column]);
-			}
-		}
-		double x = camera.x - layout.offsetX(face) - 0.5;
-		double y = camera.y - layout.centerY - 0.5;
-		double z = camera.z - 0.5;
-		long cameraTicks = Math.floorMod((long) ticks + CubeTime.offsetTicks(layout, body.x, body.y, body.z), CubeTime.DAY_TICKS);
-		double cubeX = m[0] * x + m[1] * y + m[2] * z;
-		double cubeY = m[3] * x + m[4] * y + m[5] * z;
-		double cubeZ = m[6] * x + m[7] * y + m[8] * z;
-		FRAME.setColumn(3, new Vector4f((float) cubeX, (float) cubeY, (float) cubeZ, cameraTicks));
-		double over = Math.sqrt(sq(cubeX - Math.clamp(cubeX, -core, core)) + sq(cubeY - Math.clamp(cubeY, -core, core))
-			+ sq(cubeZ - Math.clamp(cubeZ, -core, core))) - CubeTime.EDGE_BLEND - ORBIT_START;
-		orbit = (float) Mth.smoothstep(Mth.clamp(over / ORBIT_SPAN, 0.0, 1.0));
-		double aboveAir = over + ORBIT_START - (layout.stratosphereTop() - layout.radius);
-		double ax = Math.abs(cubeX);
-		double ay = Math.abs(cubeY);
-		double az = Math.abs(cubeZ);
-		double side = Math.max(Math.min(ax, ay), Math.min(Math.max(ax, ay), az));
-		double toSide = side - layout.sideSpaceLevel() + 4.0 + FOG_CLEAR_SPAN;
-		fogClear = (float) Mth.smoothstep(Mth.clamp(Math.max(aboveAir, toSide) / FOG_CLEAR_SPAN, 0.0, 1.0));
-		CUBE_FROM_FEET.set(FRAME).m33(1.0F);
 		double[] sun = CubeTime.sunDirection(ticks);
 		SUN.set((float) sun[0], (float) sun[1], (float) sun[2]);
 
@@ -396,7 +399,7 @@ public final class CubeSky {
 
 		RenderSystem.enableDepthTest();
 		RenderSystem.enableCull();
-		RenderSystem.depthMask(true);
+		RenderSystem.depthMask(false);
 		RenderSystem.enableBlend();
 		RenderSystem.defaultBlendFunc();
 		RenderSystem.setShaderColor(radius, starMax, orbit, planetSkyEnd);
@@ -421,7 +424,15 @@ public final class CubeSky {
 		}
 	}
 
+	public static void reset() {
+		active = false;
+		orbit = 0.0F;
+		fogClear = 0.0F;
+		celestial = null;
+	}
+
 	public static void close() {
+		reset();
 		if (box != null) {
 			box.close();
 			box = null;

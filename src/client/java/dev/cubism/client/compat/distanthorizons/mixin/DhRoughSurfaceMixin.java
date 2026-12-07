@@ -8,10 +8,13 @@ import com.seibel.distanthorizons.core.pos.DhSectionPos;
 import com.seibel.distanthorizons.core.wrapperInterfaces.block.IBlockStateWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IBiomeWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.ILevelWrapper;
-import dev.cubism.client.SeamClient;
+import com.seibel.distanthorizons.core.wrapperInterfaces.world.IServerLevelWrapper;
 import dev.cubism.cube.SeamLayout;
 import java.util.ArrayList;
+import net.minecraft.world.level.Level;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Coerce;
@@ -24,11 +27,24 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(value = DhRoughSurfaceGenerator_neoforge.class, remap = false)
 public abstract class DhRoughSurfaceMixin {
+	@Shadow @Final private IServerLevelWrapper serverLevelWrapper;
+	@Unique private static final ThreadLocal<SeamLayout> CUBISM$GEN_LAYOUT = new ThreadLocal<>();
+
+	@Inject(method = "generateSurface", at = @At("HEAD"))
+	private void cubism$beginGenerateSurface(CallbackInfo ci) {
+		CUBISM$GEN_LAYOUT.set(cubism$layoutOf(this.serverLevelWrapper));
+	}
+
+	@Inject(method = "generateSurface", at = @At("RETURN"))
+	private void cubism$endGenerateSurface(CallbackInfo ci) {
+		CUBISM$GEN_LAYOUT.remove();
+	}
+
 	@Inject(method = "isNoiseSolidAtBlockPos", at = @At("HEAD"), cancellable = true)
 	private static void cubism$skipOutsideWedge(
 		@Coerce Object genParams, int x, int y, int z, CallbackInfoReturnable<Boolean> cir
 	) {
-		SeamLayout layout = SeamClient.layout;
+		SeamLayout layout = CUBISM$GEN_LAYOUT.get();
 		if (layout != null && !layout.insideWedge(x, y, z)) {
 			cir.setReturnValue(false);
 		}
@@ -38,7 +54,7 @@ public abstract class DhRoughSurfaceMixin {
 	private static void cubism$skipSurfaceHeightOutsideBounds(
 		@Coerce Object genParams, ILevelWrapper levelWrapper, int x, int z, CallbackInfoReturnable<Integer> cir
 	) {
-		SeamLayout layout = SeamClient.layout;
+		SeamLayout layout = cubism$layoutOf(levelWrapper);
 		if (layout != null && cubism$outsideBounds(layout, x, z)) {
 			cir.setReturnValue(levelWrapper.getMinHeight());
 		}
@@ -50,7 +66,7 @@ public abstract class DhRoughSurfaceMixin {
 		boolean snow, IBlockStateWrapper surfaceBlock, IBiomeWrapper biome, int relativeMaxHeight, int relX, int relZ,
 		CallbackInfo ci
 	) {
-		SeamLayout layout = SeamClient.layout;
+		SeamLayout layout = cubism$layoutOf(this.serverLevelWrapper);
 		if (layout == null || !(dataSource instanceof FullDataSourceV2 full)) {
 			return;
 		}
@@ -62,6 +78,12 @@ public abstract class DhRoughSurfaceMixin {
 			dataPoints.clear();
 			ci.cancel();
 		}
+	}
+
+	@Unique
+	private static SeamLayout cubism$layoutOf(ILevelWrapper levelWrapper) {
+		Object mcLevel = levelWrapper != null ? levelWrapper.getWrappedMcObject() : null;
+		return mcLevel instanceof Level level ? SeamLayout.of(level) : null;
 	}
 
 	@Unique

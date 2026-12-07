@@ -70,6 +70,10 @@ public class CubismClient {
 
 		CubeNetworking.planetHandler = PlanetView::receive;
 
+		if (SeamClient.SABLE) {
+			CubeNetworking.subLevelCrossHandler = dev.cubism.client.compat.sable.SableClientRender::handleCross;
+		}
+
 		CubeNetworking.movingBlockHandler = payload -> {
 			ClientLevel level = Minecraft.getInstance().level;
 			if (level == null) {
@@ -113,6 +117,10 @@ public class CubismClient {
 			SeamClient.layout = null;
 			SeamLayout.setClient(null, null);
 			SeamRenderer.clear();
+			CubeFlight.reset();
+			dev.cubism.client.render.FaceLightmaps.close();
+			dev.cubism.client.render.CubeClouds.close();
+			CubeSky.close();
 		});
 	}
 }

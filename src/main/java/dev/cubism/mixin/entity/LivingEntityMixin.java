@@ -8,8 +8,10 @@ import dev.cubism.seam.SeamContact;
 import dev.cubism.seam.SeamCrossing;
 import dev.cubism.seam.SeamInteraction;
 import dev.cubism.cube.SeamLayout;
-import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntityType;
@@ -67,6 +69,18 @@ public abstract class LivingEntityMixin extends Entity {
 		cir.setReturnValue(
 			to.distanceTo(from) <= 128.0 && SeamInteraction.clip(this.level(), layout, new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this)).getType() == HitResult.Type.MISS
 		);
+	}
+
+	@Inject(method = "hurt", at = @At("HEAD"), cancellable = true)
+	private void cubism$ignoreVoidInSpace(DamageSource source, float amount, CallbackInfoReturnable<Boolean> cir) {
+		if (!source.is(DamageTypes.FELL_OUT_OF_WORLD)) {
+			return;
+		}
+		SeamLayout layout = SeamLayout.of(this.level());
+		if (GravityLock.fallsOn(this)
+			|| layout != null && layout.hasSpace() && layout.regionOfX(Mth.floor(this.getX())) == SeamLayout.SPACE) {
+			cir.setReturnValue(false);
+		}
 	}
 
 	// The knockback points away from where the attacker shows, also when it is stored in another face region.

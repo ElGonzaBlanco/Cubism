@@ -31,16 +31,16 @@ public abstract class RenderSectionRegionMixin implements BlockAndTintGetter {
 
 	@Inject(method = "getBlockState", at = @At("HEAD"), cancellable = true)
 	private void cubism$readBlockAcrossSeam(BlockPos pos, CallbackInfoReturnable<BlockState> cir) {
-		BlockPos owner = cubism$ownerPos(pos);
+		SeamLayout layout = SeamClient.layout;
+		BlockPos owner = cubism$ownerPos(layout, pos);
 		if (owner != null) {
-			SeamLayout layout = SeamClient.layout;
 			cir.setReturnValue(SeamStates.turnForMesh(layout, this.level.getBlockState(owner), layout.faceIndexAt(owner.getX()), layout.faceIndexAt(pos.getX())));
 		}
 	}
 
 	@Inject(method = "getFluidState", at = @At("HEAD"), cancellable = true)
 	private void cubism$readFluidAcrossSeam(BlockPos pos, CallbackInfoReturnable<FluidState> cir) {
-		BlockPos owner = cubism$ownerPos(pos);
+		BlockPos owner = cubism$ownerPos(SeamClient.layout, pos);
 		if (owner != null) {
 			cir.setReturnValue(this.level.getFluidState(owner));
 		}
@@ -48,20 +48,19 @@ public abstract class RenderSectionRegionMixin implements BlockAndTintGetter {
 
 	@Override
 	public int getBrightness(LightLayer layer, BlockPos pos) {
-		BlockPos owner = cubism$ownerPos(pos);
+		BlockPos owner = cubism$ownerPos(SeamClient.layout, pos);
 		return this.level.getLightEngine().getLayerListener(layer).getLightValue(owner != null ? owner : pos);
 	}
 
 	@Override
 	public int getRawBrightness(BlockPos pos, int darkening) {
-		BlockPos owner = cubism$ownerPos(pos);
+		BlockPos owner = cubism$ownerPos(SeamClient.layout, pos);
 		return this.level.getLightEngine().getRawBrightness(owner != null ? owner : pos, darkening);
 	}
 
 	/** The position of the real block, or null when the position is inside its wedge or in no region. */
 	@Unique
-	private static @Nullable BlockPos cubism$ownerPos(BlockPos pos) {
-		SeamLayout layout = SeamClient.layout;
+	private static @Nullable BlockPos cubism$ownerPos(@Nullable SeamLayout layout, BlockPos pos) {
 		if (layout == null || layout.insideWedge(pos.getX(), pos.getY(), pos.getZ())) {
 			return null;
 		}

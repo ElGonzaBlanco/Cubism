@@ -15,6 +15,7 @@ import dev.cubism.cube.SeamLayout;
 import dev.cubism.seam.SeamInteraction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
@@ -25,6 +26,7 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix3d;
 import org.joml.Quaterniond;
 import org.joml.Vector3d;
+import org.joml.Vector3dc;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -192,6 +194,19 @@ public final class SableCommonLink {
 		return face < 0 ? null : foldIntoFace(tracking, layout, face, null, foldLast, foldBounds);
 	}
 
+	/** True when {@code player} is riding a vehicle inside or tracking the sublevel whose logical position is at {@code subPos}. */
+	public static boolean isRidingSubLevelAt(Level level, Player player, Vector3dc subPos) {
+		if (!player.isPassenger()) {
+			return false;
+		}
+		Entity root = player.getRootVehicle();
+		SubLevel ridden = Sable.HELPER.getContaining(level, root.blockPosition());
+		if (ridden == null && root instanceof EntityMovementExtension ext) {
+			ridden = ext.sable$getTrackingSubLevel();
+		}
+		return ridden != null && !ridden.isRemoved() && ridden.logicalPose().position().distanceSquared(subPos) < 1.0;
+	}
+
 	/** True when {@code pos} lies in the plot belonging to {@code subLevel}. */
 	public static boolean isInSubLevelPlot(Level level, BlockPos pos, SubLevel subLevel) {
 		SubLevelContainer container = SubLevelContainer.getContainer(level);
@@ -309,7 +324,8 @@ public final class SableCommonLink {
 			new Pose3d(pose),
 			last != null ? new Pose3d(last) : null,
 			liveBounds,
-			liveBounds != null ? new BoundingBox3d(liveBounds) : null
+			liveBounds != null ? new BoundingBox3d(liveBounds) : null,
+			foldBounds
 		);
 		applyMotion(pose, m);
 		if (last != null) {
@@ -332,7 +348,8 @@ public final class SableCommonLink {
 		Pose3d pose,
 		@Nullable Pose3d lastPose,
 		@Nullable BoundingBox3d liveBounds,
-		@Nullable BoundingBox3d savedBounds
+		@Nullable BoundingBox3d savedBounds,
+		boolean foldBounds
 	) {
 		public void restore() {
 			this.sub.logicalPose().set(this.pose);
@@ -341,7 +358,7 @@ public final class SableCommonLink {
 			}
 			if (this.liveBounds != null && this.savedBounds != null) {
 				this.liveBounds.set(this.savedBounds);
-			} else if (this.liveBounds != null) {
+			} else if (this.foldBounds) {
 				this.sub.updateBoundingBox();
 			}
 		}

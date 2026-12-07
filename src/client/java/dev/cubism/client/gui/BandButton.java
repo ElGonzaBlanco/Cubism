@@ -31,6 +31,11 @@ final class BandButton extends AbstractButton {
 	}
 
 	@Override
+	public void renderString(GuiGraphics graphics, net.minecraft.client.gui.Font font, int color) {
+		// Rendered shifted right of the block icon in renderWidget.
+	}
+
+	@Override
 	protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float a) {
 		super.renderWidget(graphics, mouseX, mouseY, a);
 		graphics.renderFakeItem(BlockPickerScreen.icon(this.block), this.getX() + 2, this.getY() + 2);

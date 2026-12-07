@@ -38,6 +38,7 @@ public abstract class BlockCollisionsMixin {
 	@Unique private final int[] owner = new int[3];
 	/** The rotation from the owner face into this region for the last block read across the seam, else null. */
 	@Unique private @Nullable OctahedralGroup ownerRotation;
+	@Unique private @Nullable BlockGetter ownerChunk;
 
 	@WrapOperation(
 		method = "computeNext",
@@ -50,6 +51,7 @@ public abstract class BlockCollisionsMixin {
 		}
 		SeamLayout layout = this.layout;
 		this.ownerRotation = null;
+		this.ownerChunk = null;
 		if (layout == null || layout.insideWedge(pos.getX(), pos.getY(), pos.getZ())
 			|| !layout.ownerStorage(pos.getX(), pos.getY(), pos.getZ(), this.owner)) {
 			return original.call(chunk, pos);
@@ -62,6 +64,7 @@ public abstract class BlockCollisionsMixin {
 		if (ownerChunk == null) {
 			return original.call(chunk, pos);
 		}
+		this.ownerChunk = ownerChunk;
 		this.ownerRotation = SeamInteraction.blockRotation(layout, layout.faceIndexAt(this.owner[0]), layout.faceIndexAt(pos.getX()));
 		return ownerChunk.getBlockState(new BlockPos(this.owner[0], this.owner[1], this.owner[2]));
 	}
@@ -76,7 +79,8 @@ public abstract class BlockCollisionsMixin {
 		if (this.ownerRotation == null) {
 			return original.call(state, getter, pos, context);
 		}
-		VoxelShape shape = original.call(state, getter, new BlockPos(this.owner[0], this.owner[1], this.owner[2]), context);
+		BlockGetter ownerGetter = this.ownerChunk != null ? this.ownerChunk : getter;
+		VoxelShape shape = original.call(state, ownerGetter, new BlockPos(this.owner[0], this.owner[1], this.owner[2]), context);
 		return shape == Shapes.block() || shape.isEmpty() ? shape : SeamInteraction.rotateShape(shape, this.ownerRotation);
 	}
 }

@@ -713,9 +713,14 @@ public final class SeamLayout {
 
 	/** Blocks under the surface at a storage position: 1 for the top block, 0 or less above the ground. */
 	public double depthAt(int sx, int sy, int sz) {
-		int[] cube = new int[3];
-		this.toCube(this.faceIndexAt(sx), sx, sy, sz, cube);
-		return -CubePlanetMath.roundedCubeDistance(cube[0], cube[1] - this.centerY, cube[2], this.radius, this.edgeRounding());
+		int face = this.faceIndexAt(sx);
+		int[] m = this.rotations[face];
+		int x = sx - this.offsetX(face);
+		int y = sy - this.centerY;
+		int cx = m[0] * x + m[1] * y + m[2] * sz;
+		int cy = m[3] * x + m[4] * y + m[5] * sz;
+		int cz = m[6] * x + m[7] * y + m[8] * sz;
+		return -CubePlanetMath.roundedCubeDistance(cx, cy, cz, this.radius, this.edgeRounding());
 	}
 
 	public int land() {
@@ -728,9 +733,13 @@ public final class SeamLayout {
 			return false;
 		}
 		int face = this.faceIndexAt(sx);
-		int[] cube = new int[3];
-		this.toCube(face, sx, sy, sz, cube);
-		return this.ownerFace(cube[0], cube[1], cube[2]) == face;
+		int[] m = this.rotations[face];
+		int x = sx - this.offsetX(face);
+		int y = sy - this.centerY;
+		int cx = m[0] * x + m[1] * y + m[2] * sz;
+		int cy = m[3] * x + m[4] * y + m[5] * sz;
+		int cz = m[6] * x + m[7] * y + m[8] * sz;
+		return dominantFace(cx, cy, cz) == face;
 	}
 
 	/**
@@ -758,9 +767,7 @@ public final class SeamLayout {
 
 	/** True when the storage position maps to a cube position below the rounded cube surface. */
 	public boolean belowCubeSurface(int sx, int sy, int sz) {
-		int[] cube = new int[3];
-		this.toCube(this.faceIndexAt(sx), sx, sy, sz, cube);
-		return CubePlanetMath.roundedCubeDistance(cube[0], cube[1] - this.centerY, cube[2], this.radius, this.edgeRounding()) < 0.0;
+		return this.depthAt(sx, sy, sz) > 0.0;
 	}
 
 	/**

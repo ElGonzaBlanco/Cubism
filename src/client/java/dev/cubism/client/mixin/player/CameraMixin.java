@@ -118,6 +118,17 @@ public abstract class CameraMixin {
 		this.cubism$frameRotation.set(this.cubism$smoothedCorrection(now).mul(airTurn));
 		this.cubism$eyeFrame.set(this.cubism$smoothedCorrection(now));
 		SeamClient.lightFrame.set(this.cubism$smoothedCorrection(now).mul(this.cubism$view).mul(cubism$lightTwist(this.entity, this.cubism$view, partialTicks)));
+		if (dev.cubism.client.compat.sable.SableClientRender.debugCameraFrames > 0) {
+			dev.cubism.client.compat.sable.SableClientRender.debugCameraFrames--;
+			org.slf4j.LoggerFactory.getLogger("cubism-sable").info(
+				"  camFrame rem={} yRot={} xRot={} camRot=({},{},{},{}) corrDeg={} frameRot=({},{},{},{})",
+				dev.cubism.client.compat.sable.SableClientRender.debugCameraFrames,
+				String.format("%.1f", this.entity.getYRot()), String.format("%.1f", this.entity.getXRot()),
+				String.format("%.3f", this.rotation.x), String.format("%.3f", this.rotation.y), String.format("%.3f", this.rotation.z), String.format("%.3f", this.rotation.w),
+				String.format("%.1f", Math.toDegrees(this.cubism$correction.angle())),
+				String.format("%.3f", this.cubism$frameRotation.x), String.format("%.3f", this.cubism$frameRotation.y), String.format("%.3f", this.cubism$frameRotation.z), String.format("%.3f", this.cubism$frameRotation.w)
+			);
+		}
 	}
 
 	@Unique
@@ -199,7 +210,7 @@ public abstract class CameraMixin {
 			// vanilla drew the old terrain there unturned, floating in the sky. The center moves before this frame.
 			level.getChunkSource().updateViewCenter(SectionPos.blockToSectionCoord(player.getX()), SectionPos.blockToSectionCoord(player.getZ()));
 		}
-		if (face >= 0 && this.cubism$lastFace >= 0 && face != this.cubism$lastFace) {
+		if (face >= 0 && this.cubism$lastFace >= 0 && face != this.cubism$lastFace && !dev.cubism.seam.SeamInteraction.isRidingSubLevel(this.entity)) {
 			LoadTrace.event(String.format("client: face %d -> %d at %.1f %.1f %.1f", this.cubism$lastFace, face, position.x, position.y, position.z));
 			int[] m = layout.motion(this.cubism$lastFace, face);
 			Vec3 last = this.cubism$lastPosition;
@@ -330,11 +341,13 @@ public abstract class CameraMixin {
 				this.cubism$eyeFull = reach >= full - 1.0E-4 && clear.distanceToSqr(wantedEye) < 1.0E-8;
 			}
 			this.setPosition(clear.x, clear.y, clear.z);
-			Vec3 wanted = position.add(eye.x, halfHeight + eye.y, eye.z);
-			CubeFlight.traceLine(String.format(java.util.Locale.ROOT,
-				"  frame=%.3f wanted=%.3f %.3f %.3f shown=%.3f %.3f %.3f reach=%.3f of %.3f fwd=%.3f %.3f %.3f up=%.3f %.3f %.3f",
-				now, wanted.x, wanted.y, wanted.z, clear.x, clear.y, clear.z, reach, wanted.distanceTo(vanillaEye),
-				this.forwards.x, this.forwards.y, this.forwards.z, this.up.x, this.up.y, this.up.z));
+			if (dev.cubism.client.ClientConfig.traceLook) {
+				Vec3 wanted = position.add(eye.x, halfHeight + eye.y, eye.z);
+				CubeFlight.traceLine(String.format(java.util.Locale.ROOT,
+					"  frame=%.3f wanted=%.3f %.3f %.3f shown=%.3f %.3f %.3f reach=%.3f of %.3f fwd=%.3f %.3f %.3f up=%.3f %.3f %.3f",
+					now, wanted.x, wanted.y, wanted.z, clear.x, clear.y, clear.z, reach, wanted.distanceTo(vanillaEye),
+					this.forwards.x, this.forwards.y, this.forwards.z, this.up.x, this.up.y, this.up.z));
+			}
 			return;
 		}
 		Quaternionf eyeFrame = this.cubism$eyeFrame;

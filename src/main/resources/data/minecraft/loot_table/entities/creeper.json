@@ -5,17 +5,17 @@
       "entries": [
         {
           "type": "minecraft:item",
-          "modifier": [
+          "functions": [
             {
-              "type": "minecraft:set_count",
+              "function": "minecraft:set_count",
               "count": {
                 "type": "minecraft:uniform",
-                "max": 2,
-                "min": 0
+                "max": 2.0,
+                "min": 0.0
               }
             },
             {
-              "type": "minecraft:enchanted_count_increase",
+              "function": "minecraft:enchanted_count_increase",
               "count": {
                 "type": "minecraft:uniform",
                 "max": 1.0,
@@ -27,16 +27,18 @@
           "name": "minecraft:gunpowder"
         }
       ],
-      "rolls": 1
+      "rolls": 1.0
     },
     {
-      "condition": {
-        "type": "minecraft:entity_properties",
-        "entity": "attacker",
-        "predicate": {
-          "minecraft:entity_type": "#minecraft:skeletons"
+      "conditions": [
+        {
+          "condition": "minecraft:entity_properties",
+          "entity": "attacker",
+          "predicate": {
+            "type": "#minecraft:skeletons"
+          }
         }
-      },
+      ],
       "entries": [
         {
           "type": "minecraft:tag",
@@ -44,28 +46,25 @@
           "name": "minecraft:creeper_drop_music_discs"
         }
       ],
-      "rolls": 1
+      "rolls": 1.0
     },
     {
-      "condition": {
-        "type": "minecraft:all_of",
-        "terms": [
-          {
-            "type": "minecraft:entity_properties",
-            "entity": "attacker",
-            "predicate": {
-              "minecraft:entity_type": "#minecraft:skeletons"
-            }
-          },
-          {
-            "type": "cubism:extra_item_sources"
-          },
-          {
-            "type": "minecraft:random_chance",
-            "chance": 0.25
+      "conditions": [
+        {
+          "condition": "minecraft:entity_properties",
+          "entity": "attacker",
+          "predicate": {
+            "type": "#minecraft:skeletons"
           }
-        ]
-      },
+        },
+        {
+          "condition": "cubism:extra_item_sources"
+        },
+        {
+          "condition": "minecraft:random_chance",
+          "chance": 0.25
+        }
+      ],
       "entries": [
         {
           "type": "minecraft:item",

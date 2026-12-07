@@ -47,13 +47,13 @@ public abstract class DhClientLevelModuleMixin {
 		DhFaces.clearRenderCache(clearAll);
 	}
 
-	@Inject(method = "stopRenderer", at = @At("HEAD"))
+	@Inject(method = "stopRenderer", at = @At("RETURN"))
 	private void cubism$stopRenderer(CallbackInfo ci) {
-		DhFaces.close(this.ClientRenderStateRef.get());
+		DhFaces.close(this.clientLevel, this.ClientRenderStateRef.get());
 	}
 
 	@Inject(method = "close", at = @At("HEAD"))
 	private void cubism$close(CallbackInfo ci) {
-		DhFaces.close(this.ClientRenderStateRef.get());
+		DhFaces.close(this.clientLevel, this.ClientRenderStateRef.get());
 	}
 }

@@ -73,6 +73,17 @@ public final class SeamInteraction {
 		return SABLE_LOADED && SableCommonLink.isTrackingSubLevel(entity);
 	}
 
+	/** True when Sable is installed and {@code entity} is riding a vehicle inside a sublevel plot or tracking a sublevel. */
+	public static boolean isRidingSubLevel(Entity entity) {
+		if (!SABLE_LOADED || !entity.isPassenger()) {
+			return false;
+		}
+		Entity root = entity.getRootVehicle();
+		return SableCommonLink.isPlotPos(entity.level(), root.blockPosition())
+			|| SableCommonLink.isTrackingSubLevel(root)
+			|| SableCommonLink.isTrackingSubLevel(entity);
+	}
+
 	/** Rotates {@code entity}'s Sable inherited velocity across a seam when Sable is installed. */
 	public static void rotateSableInheritedVelocity(Entity entity, int[] m) {
 		if (SABLE_LOADED) {

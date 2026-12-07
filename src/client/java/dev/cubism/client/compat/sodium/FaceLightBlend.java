@@ -20,6 +20,8 @@ import org.lwjgl.opengl.GL13C;
 public final class FaceLightBlend {
 	private static final float WIDTH = 32.0F;
 	private static final int FIRST_NEIGHBOR_UNIT = 4;
+	private static final float[] FRAME_VALUES = new float[4];
+	private static final float[] ZERO_FRAME = {0.0F, 0.0F, 0.0F, 0.0F};
 
 	private FaceLightBlend() {}
 
@@ -37,38 +39,54 @@ public final class FaceLightBlend {
 			&& face < SeamLayout.FACES.length
 			&& !(SeamClient.IRIS && CubeShaderPatch.packInUse());
 
+		boolean changedTexUnit = false;
 		if (on && mainLightUniform != null) {
 			int faceTex = FaceLightmaps.textureId(face, fallback);
 			if (faceTex != fallback) {
 				GlStateManager._activeTexture(GL13C.GL_TEXTURE0 + ChunkShaderTextureSlot.LIGHT.ordinal());
 				GlStateManager._bindTexture(faceTex);
+				changedTexUnit = true;
 			}
 		}
 
 		if (neighborUniforms != null) {
-			int[] others = on ? FaceLightmaps.neighbors(face, fallback) : new int[] {fallback, fallback, fallback, fallback};
+			int[] others = on ? FaceLightmaps.neighbors(face, fallback) : null;
 			for (int side = 0; side < 4; side++) {
 				if (neighborUniforms[side] != null) {
 					int unit = FIRST_NEIGHBOR_UNIT + side;
 					GlStateManager._activeTexture(GL13C.GL_TEXTURE0 + unit);
-					GlStateManager._bindTexture(others[side]);
+					GlStateManager._bindTexture(others != null ? others[side] : fallback);
 					neighborUniforms[side].setInt(unit);
+					changedTexUnit = true;
 				}
 			}
+		}
+
+		if (changedTexUnit) {
+			GlStateManager._activeTexture(GL13C.GL_TEXTURE0);
 		}
 
 		if (frameUniform != null) {
 			if (on) {
 				Vec3 cam = SeamFaces.cameraPos(face);
-				frameUniform.set(new float[] {
-					(float) (cam.x - layout.offsetX(face)),
-					(float) (cam.y - layout.centerY),
-					(float) cam.z,
-					WIDTH
-				});
+				FRAME_VALUES[0] = (float) (cam.x - layout.offsetX(face));
+				FRAME_VALUES[1] = (float) (cam.y - layout.centerY);
+				FRAME_VALUES[2] = (float) cam.z;
+				FRAME_VALUES[3] = WIDTH;
+				frameUniform.set(FRAME_VALUES);
 			} else {
-				frameUniform.set(new float[] {0.0F, 0.0F, 0.0F, 0.0F});
+				frameUniform.set(ZERO_FRAME);
 			}
 		}
+	}
+
+	/** Restores the default lightmap texture on unit 2 and active texture unit 0 after folded faces draw. */
+	public static void restoreLightTexture() {
+		if (!FaceLightmaps.ready()) {
+			return;
+		}
+		GlStateManager._activeTexture(GL13C.GL_TEXTURE0 + ChunkShaderTextureSlot.LIGHT.ordinal());
+		GlStateManager._bindTexture(TextureUtil.getLightTextureId());
+		GlStateManager._activeTexture(GL13C.GL_TEXTURE0);
 	}
 }

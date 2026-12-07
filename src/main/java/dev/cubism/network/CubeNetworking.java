@@ -7,6 +7,7 @@ import dev.cubism.worldgen.PlanetMap;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
@@ -31,12 +32,14 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 public final class CubeNetworking {
 	public static Consumer<SeamPayload> seamHandler = p -> {};
 	public static Consumer<MovingBlockPayload> movingBlockHandler = p -> {};
 	public static Consumer<PlanetPayload> planetHandler = p -> {};
+	public static Consumer<SubLevelCrossPayload> subLevelCrossHandler = p -> {};
 
 	private CubeNetworking() {}
 
@@ -99,6 +102,23 @@ public final class CubeNetworking {
 		}
 	}
 
+	/** Atomic seam crossing notification for a Sable sublevel (and an optional seated player). */
+	public record SubLevelCrossPayload(UUID subLevelId, int fromFace, int toFace, boolean seated) implements CustomPacketPayload {
+		public static final Type<SubLevelCrossPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(CubismMod.MOD_ID, "sublevel_cross"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, SubLevelCrossPayload> CODEC = StreamCodec.composite(
+			UUIDUtil.STREAM_CODEC, SubLevelCrossPayload::subLevelId,
+			ByteBufCodecs.VAR_INT, SubLevelCrossPayload::fromFace,
+			ByteBufCodecs.VAR_INT, SubLevelCrossPayload::toFace,
+			ByteBufCodecs.BOOL, SubLevelCrossPayload::seated,
+			SubLevelCrossPayload::new
+		);
+
+		@Override
+		public Type<SubLevelCrossPayload> type() {
+			return TYPE;
+		}
+	}
+
 	private record PendingMovingBlock(ServerLevel level, MovingBlockPayload payload) {}
 
 	private static final List<PendingMovingBlock> PENDING_MOVING_BLOCKS = new ArrayList<>();
@@ -120,9 +140,18 @@ public final class CubeNetworking {
 			registrar.playToClient(SeamPayload.TYPE, SeamPayload.CODEC, (payload, context) -> seamHandler.accept(payload));
 			registrar.playToClient(MovingBlockPayload.TYPE, MovingBlockPayload.CODEC, (payload, context) -> movingBlockHandler.accept(payload));
 			registrar.playToClient(PlanetPayload.TYPE, PlanetPayload.CODEC, (payload, context) -> planetHandler.accept(payload));
+			registrar.playToClient(SubLevelCrossPayload.TYPE, SubLevelCrossPayload.CODEC, (payload, context) -> subLevelCrossHandler.accept(payload));
 		});
 
-		NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> PlanetMap.clear());
+		NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> {
+			PlanetMap.clear();
+			PENDING_MOVING_BLOCKS.clear();
+		});
+		NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.LevelEvent.Unload event) -> {
+			if (event.getLevel() instanceof ServerLevel level) {
+				PENDING_MOVING_BLOCKS.removeIf(pending -> pending.level() == level);
+			}
+		});
 
 		NeoForge.EVENT_BUS.addListener((LevelTickEvent.Post event) -> {
 			if (!(event.getLevel() instanceof ServerLevel level) || PENDING_MOVING_BLOCKS.isEmpty()) {

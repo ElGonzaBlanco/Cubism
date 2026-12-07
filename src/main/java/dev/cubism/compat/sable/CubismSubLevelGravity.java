@@ -11,4 +11,6 @@ public interface CubismSubLevelGravity {
 	void cubism$setPrevLocalUp(double x, double y, double z);
 
 	void cubism$clearPrevLocalUp();
+
+	Vector3d cubism$prevTransportOmega();
 }

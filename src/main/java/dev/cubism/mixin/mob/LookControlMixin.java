@@ -23,14 +23,23 @@ public abstract class LookControlMixin {
 	@Shadow
 	public abstract void setLookAt(double x, double y, double z, float yMaxRotSpeed, float xMaxRotAngle);
 
+	@org.spongepowered.asm.mixin.Unique private boolean cubism$lookingAcrossSeam;
+
 	@Inject(method = "setLookAt(DDDFF)V", at = @At("HEAD"), cancellable = true)
 	private void cubism$lookAcrossSeam(double x, double y, double z, float yMaxRotSpeed, float xMaxRotAngle, CallbackInfo ci) {
+		if (this.cubism$lookingAcrossSeam) {
+			return;
+		}
 		SeamLayout layout = SeamLayout.of(this.mob.level());
 		int[] m = layout == null ? null : SeamInteraction.regionMotion(layout, x, z, this.mob.getX(), this.mob.getZ());
 		if (m != null) {
-			// The moved point is in the region of the mob, so the second call passes.
 			Vec3 shown = SeamInteraction.move(m, new Vec3(x, y, z));
-			this.setLookAt(shown.x, shown.y, shown.z, yMaxRotSpeed, xMaxRotAngle);
+			this.cubism$lookingAcrossSeam = true;
+			try {
+				this.setLookAt(shown.x, shown.y, shown.z, yMaxRotSpeed, xMaxRotAngle);
+			} finally {
+				this.cubism$lookingAcrossSeam = false;
+			}
 			ci.cancel();
 		}
 	}

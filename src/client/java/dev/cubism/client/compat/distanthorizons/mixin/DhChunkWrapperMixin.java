@@ -30,6 +30,9 @@ public abstract class DhChunkWrapperMixin {
 	@Shadow @Final private ChunkAccess chunk;
 	@Shadow @Final private DhChunkPos chunkPos;
 	@Shadow @Final private ILevelWrapper wrappedLevel;
+	@Unique private SeamLayout cubism$layout;
+	@Unique private boolean cubism$layoutResolved;
+	@Unique private final BlockPos.MutableBlockPos cubism$mpos = new BlockPos.MutableBlockPos();
 
 	@Inject(method = "getBlockState(III)Lcom/seibel/distanthorizons/core/wrapperInterfaces/block/IBlockStateWrapper;", at = @At("HEAD"), cancellable = true)
 	private void cubism$mirrorOutsideWedge(int relX, int relY, int relZ, CallbackInfoReturnable<IBlockStateWrapper> cir) {
@@ -56,13 +59,18 @@ public abstract class DhChunkWrapperMixin {
 
 	@Unique
 	private IBlockStateWrapper cubism$outsideWedge(int relX, int relY, int relZ) {
-		SeamLayout layout = SeamClient.layout;
+		if (!this.cubism$layoutResolved) {
+			Object mcLevel = this.wrappedLevel != null ? this.wrappedLevel.getWrappedMcObject() : null;
+			this.cubism$layout = mcLevel instanceof Level level ? SeamLayout.of(level) : null;
+			this.cubism$layoutResolved = true;
+		}
+		SeamLayout layout = this.cubism$layout;
 		if (layout == null) {
 			return null;
 		}
 		int x = this.chunkPos.getMinBlockX() + relX;
 		int z = this.chunkPos.getMinBlockZ() + relZ;
-		if (relY > layout.surfaceY + 64 || !layout.inRegion(x, z)) {
+		if (relY > layout.surfaceY + layout.openHeight || !layout.inRegion(x, z)) {
 			return BlockStateWrapper_neoforge.AIR;
 		}
 		int ox = layout.offsetX(layout.faceIndexAt(x));
@@ -82,7 +90,7 @@ public abstract class DhChunkWrapperMixin {
 		if (my < this.chunk.getMinBuildHeight() || my >= this.chunk.getMaxBuildHeight() || !layout.insideWedge(mx, my, mz)) {
 			return BlockStateWrapper_neoforge.AIR;
 		}
-		BlockPos mpos = new BlockPos(mx, my, mz);
+		BlockPos.MutableBlockPos mpos = this.cubism$mpos.set(mx, my, mz);
 		BlockState state = null;
 		if ((mx >> 4) == this.chunkPos.getX() && (mz >> 4) == this.chunkPos.getZ()) {
 			state = this.chunk.getBlockState(mpos);

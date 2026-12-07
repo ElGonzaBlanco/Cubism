@@ -31,7 +31,11 @@ public class EntityRenderDispatcherMixin {
 		if (layout == null) {
 			return distance;
 		}
-		Vec3 camera = ((EntityRenderDispatcher) (Object) this).camera.getPosition();
+		net.minecraft.client.Camera cam = ((EntityRenderDispatcher) (Object) this).camera;
+		if (cam == null) {
+			return distance;
+		}
+		Vec3 camera = cam.getPosition();
 		return camera.distanceToSqr(SeamInteraction.intoRegionOf(layout, entity.position(), camera.x, camera.z));
 	}
 }

@@ -19,6 +19,11 @@ public abstract class IrisIncludeGraphMixin {
 		cir.setReturnValue(CubeShaderPatch.patch(path, cir.getReturnValue()));
 	}
 
+	@Inject(method = "<init>(Ljava/nio/file/Path;Lcom/google/common/collect/ImmutableList;Z)V", at = @At("HEAD"))
+	private static void cubism$begin(Path root, ImmutableList<AbsolutePackPath> startingPaths, boolean isZip, CallbackInfo ci) {
+		CubeShaderPatch.beginPack();
+	}
+
 	@Inject(method = "<init>(Ljava/nio/file/Path;Lcom/google/common/collect/ImmutableList;Z)V", at = @At("RETURN"))
 	private void cubism$finish(Path root, ImmutableList<AbsolutePackPath> startingPaths, boolean isZip, CallbackInfo ci) {
 		CubeShaderPatch.finishPack();

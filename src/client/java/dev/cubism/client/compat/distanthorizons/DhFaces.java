@@ -41,8 +41,9 @@ public final class DhFaces {
 	private static final ClientRenderState[] STATES = new ClientRenderState[FACES];
 	private static final DhMat4f[] TURNS = new DhMat4f[FACES];
 	private static int turnsPrimary = -1;
+	private static IDhClientLevel ownerLevel;
 	private static ClientRenderState spaceState;
-	private static int genFace;
+	private static final java.util.concurrent.atomic.AtomicInteger GEN_FACE = new java.util.concurrent.atomic.AtomicInteger();
 	private static int tickCount;
 	private static int activeRenderFace = -1;
 	private static boolean secondaryRender;
@@ -106,6 +107,10 @@ public final class DhFaces {
 		if (current == null) {
 			return;
 		}
+		if (ownerLevel != null && ownerLevel != level) {
+			closeAllExcept(current);
+		}
+		ownerLevel = level;
 		Vec3 cam = refPos(usePlayerPos);
 		int primary = layout.regionOfX(Mth.floor(cam.x));
 		int viewDiameter = ClientRenderState.getViewDiameterInBlocks();
@@ -146,8 +151,9 @@ public final class DhFaces {
 
 	private static Vec3 refPos(boolean usePlayerPos) {
 		Minecraft mc = Minecraft.getInstance();
-		if (usePlayerPos && mc.player != null) {
-			return mc.player.position();
+		var player = mc.player;
+		if (usePlayerPos && player != null) {
+			return player.position();
 		}
 		return mc.gameRenderer.getMainCamera().getPosition();
 	}
@@ -245,10 +251,10 @@ public final class DhFaces {
 		}
 		Vec3 cam = refPos(true);
 		int primary = layout.regionOfX(Mth.floor(cam.x));
-		boolean includeHidden = (genFace & 7) == 0;
+		int start = GEN_FACE.get();
+		boolean includeHidden = (start & 7) == 0;
 		for (int attempt = 0; attempt < FACES; attempt++) {
-			int f = genFace % FACES;
-			genFace++;
+			int f = Math.floorMod(GEN_FACE.getAndIncrement(), FACES);
 			int[] m = layout.motion(f, primary);
 			boolean visible = f == primary || primary < 0 || primary >= FACES
 				|| ((m[4] != -1 || SeamClient.seesOpposite(layout, cam, ClientRenderState.getViewDiameterInBlocks() * 0.5))
@@ -299,7 +305,15 @@ public final class DhFaces {
 		});
 	}
 
-	public static synchronized void close(ClientRenderState activeRef) {
+	public static synchronized void close(IDhClientLevel level, ClientRenderState activeRef) {
+		if (ownerLevel != null && level != null && ownerLevel != level) {
+			return;
+		}
+		closeAllExcept(activeRef);
+		ownerLevel = null;
+	}
+
+	private static void closeAllExcept(ClientRenderState activeRef) {
 		for (int f = 0; f < FACES; f++) {
 			if (STATES[f] != null && STATES[f] != activeRef) {
 				STATES[f].close();

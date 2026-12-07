@@ -22,12 +22,22 @@ import org.spongepowered.asm.mixin.injection.At;
 public abstract class CullTaskMixin {
 	@WrapOperation(method = {"cullEntities", "cullBlockEntities"}, at = @At(value = "INVOKE", target = "Ldev/tr7zw/entityculling/access/Cullable;setCulled(Z)V"))
 	private void cubism$keepOtherFaces(Cullable cullable, boolean culled, Operation<Void> original, @Local(argsOnly = true) Vec3 camera) {
-		boolean otherFace = culled && SeamClient.layout != null && switch (cullable) {
+		boolean otherFace = culled && cubism$isOtherFace(cullable, camera);
+		original.call(cullable, culled && !otherFace);
+	}
+
+	@WrapOperation(method = {"cullEntities", "cullBlockEntities"}, at = @At(value = "INVOKE", target = "Ldev/tr7zw/entityculling/access/Cullable;setOutOfCamera(Z)V"), require = 0)
+	private void cubism$keepOtherFacesInCamera(Cullable cullable, boolean outOfCamera, Operation<Void> original, @Local(argsOnly = true) Vec3 camera) {
+		boolean otherFace = outOfCamera && cubism$isOtherFace(cullable, camera);
+		original.call(cullable, outOfCamera && !otherFace);
+	}
+
+	private static boolean cubism$isOtherFace(Cullable cullable, Vec3 camera) {
+		return SeamClient.layout != null && switch (cullable) {
 			case Entity entity -> cubism$inOtherRegion(entity.getX(), entity.getZ(), camera.x, camera.z);
 			case BlockEntity blockEntity -> cubism$inOtherRegion(blockEntity.getBlockPos().getX() + 0.5, blockEntity.getBlockPos().getZ() + 0.5, camera.x, camera.z);
 			default -> false;
 		};
-		original.call(cullable, culled && !otherFace);
 	}
 
 	private static boolean cubism$inOtherRegion(double x, double z, double cameraX, double cameraZ) {

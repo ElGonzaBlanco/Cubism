@@ -220,10 +220,12 @@ public abstract class LevelRendererMixin {
 		} else {
 			poseStack.pushPose();
 			SeamRenderer.applyMotion(poseStack, layout.motion(blockFace, cameraFace), new Vec3(camX, camY, camZ), false);
-			original.call(poseStack, consumer, shape, pos.getX() - camX, pos.getY() - camY, pos.getZ() - camZ, r, g, b, a);
+			original.call(poseStack, consumer, shape, (double) pos.getX(), (double) pos.getY(), (double) pos.getZ(), r, g, b, a);
 			poseStack.popPose();
 		}
 	}
+
+	@Unique private boolean cubism$skyPrepared;
 
 	@Inject(method = "renderLevel", at = @At("HEAD"))
 	private void cubism$prepareSky(
@@ -232,18 +234,23 @@ public abstract class LevelRendererMixin {
 		CallbackInfo ci
 	) {
 		this.cubism$updateSky(camera, deltaTracker.getGameTimeDeltaPartialTick(false));
+		this.cubism$skyPrepared = true;
 	}
 
 	@Inject(method = "renderSky", at = @At("HEAD"))
 	private void cubism$extractSky(
 		Matrix4f frustumMatrix, Matrix4f projectionMatrix, float partialTicks, Camera camera, boolean isFoggy, Runnable setupFog, CallbackInfo ci
 	) {
+		boolean prepared = this.cubism$skyPrepared;
+		this.cubism$skyPrepared = false;
 		if (isFoggy || camera.getFluidInCamera() == FogType.POWDER_SNOW || camera.getFluidInCamera() == FogType.LAVA || this.doesMobEffectBlockSky(camera)) {
 			cubism$celestial = null;
 			CubeSky.setCelestial(null);
 			return;
 		}
-		this.cubism$updateSky(camera, partialTicks);
+		if (!prepared) {
+			this.cubism$updateSky(camera, partialTicks);
+		}
 	}
 
 	@Unique
@@ -251,10 +258,12 @@ public abstract class LevelRendererMixin {
 		cubism$celestial = null;
 		CubeSky.setCelestial(null);
 		if (this.level == null || this.level.effects().skyType() != DimensionSpecialEffects.SkyType.NORMAL) {
+			CubeSky.reset();
 			return;
 		}
 		SeamLayout layout = SeamLayout.of(this.level);
 		if (layout == null) {
+			CubeSky.reset();
 			return;
 		}
 		double ticks = this.level.getDayTime() + (this.level.tickRateManager().runsNormally() ? partialTicks : 0.0F);

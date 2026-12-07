@@ -25,7 +25,7 @@ public abstract class SubLevelRenderDispatcherMixin {
 	private void cubism$foldCulling(
 		Iterable<ClientSubLevel> subLevels, double camX, double camY, double camZ, CullFrustum frustum, boolean isSpectator, CallbackInfo ci
 	) {
-		if (SableClientRender.folding || SeamClient.layout == null || !SeamFaces.active()) {
+		if (SableClientRender.folding || SeamClient.layout == null || !SeamClient.SODIUM || !SeamFaces.active()) {
 			return;
 		}
 		SableClientRender.folding = true;
@@ -42,7 +42,7 @@ public abstract class SubLevelRenderDispatcherMixin {
 		Iterable<ClientSubLevel> subLevels, RenderType layer, ShaderInstance shader,
 		double camX, double camY, double camZ, Matrix4f modelView, Matrix4f projection, float partialTicks, CallbackInfo ci
 	) {
-		if (SableClientRender.folding || SeamClient.layout == null || !SeamFaces.active()) {
+		if (SableClientRender.folding || SeamClient.layout == null || !SeamClient.SODIUM || !SeamFaces.active()) {
 			return;
 		}
 		SableClientRender.folding = true;
@@ -58,7 +58,7 @@ public abstract class SubLevelRenderDispatcherMixin {
 	private void cubism$foldAfterSections(
 		Iterable<ClientSubLevel> subLevels, double camX, double camY, double camZ, Matrix4f modelView, Matrix4f projection, float partialTicks, CallbackInfo ci
 	) {
-		if (SableClientRender.folding || SeamClient.layout == null || !SeamFaces.active()) {
+		if (SableClientRender.folding || SeamClient.layout == null || !SeamClient.SODIUM || !SeamFaces.active()) {
 			return;
 		}
 		SableClientRender.folding = true;

@@ -99,7 +99,8 @@ public final class SeamCrossing {
 			// A passenger crosses with the vehicle that carries it. A player in flight crosses on its own client, which
 			// the server follows when the movement arrives: a crossing from here would pull a fast glider back.
 			// A guided cart is past the diagonal on its way to the rail across, and stays in that face.
-			if (entity.isPassenger() || entity instanceof Player player && flies(player) || entity instanceof AbstractMinecart guided && GUIDED.containsKey(guided)) {
+			if (entity.isPassenger() || entity instanceof Player player && flies(player) || entity instanceof AbstractMinecart guided && GUIDED.containsKey(guided)
+				|| SeamInteraction.isTrackingSubLevel(entity) || SeamInteraction.isRidingSubLevel(entity)) {
 				continue;
 			}
 			Vec3 middle = entity.getBoundingBox().getCenter();
@@ -110,8 +111,8 @@ public final class SeamCrossing {
 				transitions.add(transition(level, layout, entity, toSpace));
 				continue;
 			}
-			// In space no diagonal is near, and a lock pulls along the down of its face (see GravityLock.lockFace).
-			if (region == SeamLayout.SPACE) {
+			// In space or outside all regions no diagonal is near, and a lock pulls along the down of its face (see GravityLock.lockFace).
+			if (region < 0 || region == SeamLayout.SPACE) {
 				continue;
 			}
 			// A forced face moves the entity there at once. A player moves on its own client, as for a crossing.
@@ -679,7 +680,11 @@ public final class SeamCrossing {
 	}
 
 	public static Turned turned(SeamLayout layout, Entity entity, int toFace) {
-		int[] m = layout.motion(SeamInteraction.regionFace(layout, entity.getX(), entity.getZ()), toFace);
+		return turned(layout, entity, SeamInteraction.regionFace(layout, entity.getX(), entity.getZ()), toFace);
+	}
+
+	public static Turned turned(SeamLayout layout, Entity entity, int fromFace, int toFace) {
+		int[] m = layout.motion(fromFace, toFace);
 		// The body turns about its center, so the entity stands upright in the new frame at the same place.
 		double halfHeight = entity.getBbHeight() / 2.0;
 		Vec3 center = SeamInteraction.rotate(m, entity.position().add(0.0, halfHeight, 0.0)).add(m[9], m[10], m[11]);

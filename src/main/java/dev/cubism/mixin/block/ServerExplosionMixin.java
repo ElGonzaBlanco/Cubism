@@ -56,7 +56,7 @@ public abstract class ServerExplosionMixin {
 	private double cubism$originXInExplosionRegion(Entity entity, Operation<Double> original) {
 		SeamLayout layout = SeamLayout.of(this.level);
 		double x = original.call(entity);
-		return layout == null ? x : SeamInteraction.intoRegionOf(layout, new Vec3(x, entity.getY(), entity.getZ()), this.x, this.z).x;
+		return layout == null ? x : SeamInteraction.intoRegionOf(layout, new Vec3(x, entity.getEyeY(), entity.getZ()), this.x, this.z).x;
 	}
 
 	@WrapOperation(method = "explode", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;getEyeY()D"))
@@ -70,7 +70,7 @@ public abstract class ServerExplosionMixin {
 	private double cubism$originZInExplosionRegion(Entity entity, Operation<Double> original) {
 		SeamLayout layout = SeamLayout.of(this.level);
 		double z = original.call(entity);
-		return layout == null ? z : SeamInteraction.intoRegionOf(layout, new Vec3(entity.getX(), entity.getY(), z), this.x, this.z).z;
+		return layout == null ? z : SeamInteraction.intoRegionOf(layout, new Vec3(entity.getX(), entity.getEyeY(), z), this.x, this.z).z;
 	}
 
 	@WrapOperation(method = "explode", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Explosion;getSeenPercent(Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/entity/Entity;)F"))

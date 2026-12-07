@@ -3,13 +3,15 @@ package dev.cubism.client.compat.distanthorizons.mixin;
 import com.seibel.distanthorizons.api.enums.worldGeneration.EDhApiDistantGeneratorMode;
 import com.seibel.distanthorizons.api.enums.worldGeneration.EDhApiWorldGenerationStep;
 import com.seibel.distanthorizons.common.wrappers.worldGeneration.DhChunkGenerator_neoforge;
+import com.seibel.distanthorizons.common.wrappers.worldGeneration.params.GlobalWorldGenParams_neoforge;
 import com.seibel.distanthorizons.core.wrapperInterfaces.chunk.IChunkWrapper;
-import dev.cubism.client.SeamClient;
 import dev.cubism.cube.SeamLayout;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
@@ -19,13 +21,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(value = DhChunkGenerator_neoforge.class, remap = false)
 public abstract class DhChunkGeneratorMixin {
+	@Shadow @Final public GlobalWorldGenParams_neoforge globalParams;
+
 	@Inject(method = "queueGenEvent", at = @At("HEAD"), cancellable = true)
 	private void cubism$skipOutsideFaceBounds(
 		int minX, int minZ, int chunkDataSize, EDhApiDistantGeneratorMode generatorMode,
 		EDhApiWorldGenerationStep targetStep, ExecutorService worldGeneratorThreadPool,
 		Consumer<IChunkWrapper> resultConsumer, CallbackInfoReturnable<CompletableFuture<Void>> cir
 	) {
-		SeamLayout layout = SeamClient.layout;
+		SeamLayout layout = this.globalParams != null && this.globalParams.mcServerLevel != null
+			? SeamLayout.of(this.globalParams.mcServerLevel) : null;
 		if (layout == null) {
 			return;
 		}

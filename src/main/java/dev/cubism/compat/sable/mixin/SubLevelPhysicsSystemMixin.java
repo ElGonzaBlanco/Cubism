@@ -7,6 +7,7 @@ import dev.cubism.compat.sable.SeamSubLevels;
 import dev.ryanhcode.sable.api.physics.PhysicsPipeline;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
+import dev.ryanhcode.sable.sublevel.system.ticket.PhysicsChunkTicketManager;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import org.joml.Vector3d;
@@ -27,6 +28,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class SubLevelPhysicsSystemMixin {
 	@Shadow @Final private ServerLevel level;
 	@Shadow @Final private PhysicsPipeline pipeline;
+	@Shadow @Final private PhysicsChunkTicketManager ticketManager;
 	@Unique private @Nullable Vector3d cubism$worldGravity;
 
 	@WrapOperation(
@@ -56,6 +58,6 @@ public abstract class SubLevelPhysicsSystemMixin {
 
 	@Inject(method = "tickPipelinePhysics", at = @At("RETURN"))
 	private void cubism$crossSubLevels(ServerSubLevelContainer container, CallbackInfo ci) {
-		SeamSubLevels.crossFaces(this.level, container, this.pipeline);
+		SeamSubLevels.crossFaces(this.level, container, (SubLevelPhysicsSystem) (Object) this, this.pipeline, this.ticketManager);
 	}
 }

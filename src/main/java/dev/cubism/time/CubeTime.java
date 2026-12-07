@@ -40,8 +40,13 @@ public final class CubeTime {
 	 */
 	public static int offsetTicks(SeamLayout layout, double x, double y, double z) {
 		int face = layout.regionOfX(Mth.floor(x));
-		double[] e = surfaceNormal(layout, x, y, z);
-		double ex = e[0], ey = e[1], ez = e[2];
+		double inner = layout.radius - EDGE_BLEND;
+		double ex = beyond(x - layout.offsetX(face) - 0.5, inner);
+		double ey = beyond(y - layout.centerY - 0.5, inner);
+		double ez = beyond(z - 0.5, inner);
+		if (ex == 0.0 && ey == 0.0 && ez == 0.0) {
+			ey = 1.0;
+		}
 		int[] m = layout.rotation(face);
 		double nx = m[0] * ex + m[1] * ey + m[2] * ez;
 		double ny = m[3] * ex + m[4] * ey + m[5] * ez;
@@ -108,9 +113,9 @@ public final class CubeTime {
 		return Math.floorMod(-(clockTicks + offsetTicks(layout, pos.x, pos.y, pos.z)), DAY_TICKS);
 	}
 
-	/** Initializes {@link State} on the level if it uses the cube overworld dimension type. */
+	/** Initializes {@link State} on the level if it uses a cube overworld dimension type. */
 	public static void init(Level level) {
-		if (level.dimensionTypeRegistration().is(CubismMod.CUBE_OVERWORLD_TYPE)) {
+		if (CubismMod.isCubeOverworld(level.dimensionTypeRegistration())) {
 			((CubeTimeLevel) level).cubism$setCubeTime(new State(level));
 		}
 	}
@@ -173,12 +178,15 @@ public final class CubeTime {
 
 		/** Runs an action with the level's day time temporarily overridden to {@code ticks}. */
 		public <T> T sampleAt(long ticks, Supplier<T> action) {
+			long prevTicks = this.forcedTicks;
+			boolean prevForced = this.forced;
 			this.forcedTicks = ticks;
 			this.forced = true;
 			try {
 				return action.get();
 			} finally {
-				this.forced = false;
+				this.forcedTicks = prevTicks;
+				this.forced = prevForced;
 			}
 		}
 

@@ -19,9 +19,11 @@
       "rolls": 1
     },
     {
-      "condition": {
-        "type": "cubism:extra_item_sources"
-      },
+      "conditions": [
+        {
+          "condition": "cubism:extra_item_sources"
+        }
+      ],
       "entries": [
         {
           "type": "minecraft:item",

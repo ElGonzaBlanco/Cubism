@@ -174,6 +174,7 @@ public final class SeamFaces {
 			drawn[f] = false;
 			lastShadow[f] = false;
 			position[f] = null;
+			motion[f] = null;
 			for (int s = 0; s < 2; s++) {
 				seen[s][f] = null;
 				lastPitch[s][f] = Float.NaN;
@@ -181,6 +182,7 @@ public final class SeamFaces {
 			}
 		}
 		primary = -1;
+		working = -1;
 		level = null;
 	}
 
@@ -215,65 +217,67 @@ public final class SeamFaces {
 		SeamLayout layout = SeamClient.layout;
 		boolean shadow = SeamClient.IRIS && IrisLink.shadowsActive();
 		int s = shadow ? 1 : 0;
-		for (int f = 0; f < FACES; f++) {
-			drawn[f] = false;
-			lastShadow[f] = false;
-			RenderSectionManager manager = managers[f];
-			if (layout == null || manager == null || f == primary) {
-				continue;
-			}
-			int[] m = layout.motion(f, primary);
-			if (m[4] == -1 && !SeamClient.seesOpposite(layout, camera.getPosition(), renderDistance * 16.0) || SeamClient.faceHidden(layout, camera.getPosition(), f)) {
-				continue;
-			}
-			Vector3d p = foldedCamera(m, camera.getPosition());
-			double reach = (f == SeamLayout.SPACE ? SeamLayout.SPACE_HALF : layout.spacing / 2.0) + renderDistance * 16.0;
-			if (!(SeamClient.VOXY && SeamClient.faceFarView(layout, camera.getPosition())) && (Math.abs(p.x - layout.offsetX(f)) > reach || Math.abs(p.z) > reach)) {
-				continue;
-			}
-			working = f;
-			Frustum frustum = new FoldedFrustum(((ViewportAccessor) (Object) viewport).cubism$frustum(), m);
-			Viewport folded = new Viewport(frustum, p);
-
-			Vector3d last = seen[s][f];
-			boolean moved = last == null || !last.equals(p);
-			float pitch = camera.getXRot();
-			float yaw = camera.getYRot();
-			boolean graphChanged = last == null || immediately
-				|| last.distanceSquared(p) > 0.25
-				|| Math.abs(pitch - lastPitch[s][f]) > 0.5F
-				|| Math.abs(yaw - lastYaw[s][f]) > 0.5F
-				|| shadow != lastShadow[f];
-			if (graphChanged) {
-				manager.markGraphDirty();
-				lastShadow[f] = shadow;
-				lastPitch[s][f] = pitch;
-				lastYaw[s][f] = yaw;
-				seen[s][f] = p;
-			}
-			manager.prepareFrame(p);
-			if (moved && last != null && f != SeamLayout.SPACE) {
-				manager.processGFNIMovement(new CameraMovement(last, p));
-			}
-			position[f] = p;
-			motion[f] = m;
-
-			for (int i = 0; i < maxUpdates; i++) {
-				if (manager.needsUpdate()) {
-					manager.update(camera, folded, spectator);
+		try {
+			for (int f = 0; f < FACES; f++) {
+				drawn[f] = false;
+				RenderSectionManager manager = managers[f];
+				if (layout == null || manager == null || f == primary) {
+					continue;
 				}
-				manager.cleanupAndFlip();
-				manager.updateChunks(immediately);
-				manager.uploadChunks();
-				if (!manager.needsUpdate()) {
-					break;
+				int[] m = layout.motion(f, primary);
+				if (m[4] == -1 && !SeamClient.seesOpposite(layout, camera.getPosition(), renderDistance * 16.0) || SeamClient.faceHidden(layout, camera.getPosition(), f)) {
+					continue;
 				}
+				Vector3d p = foldedCamera(m, camera.getPosition());
+				double reach = (f == SeamLayout.SPACE ? SeamLayout.SPACE_HALF : layout.spacing / 2.0) + renderDistance * 16.0;
+				if (!(SeamClient.VOXY && SeamClient.faceFarView(layout, camera.getPosition())) && (Math.abs(p.x - layout.offsetX(f)) > reach || Math.abs(p.z) > reach)) {
+					continue;
+				}
+				working = f;
+				Frustum frustum = new FoldedFrustum(((ViewportAccessor) (Object) viewport).cubism$frustum(), m);
+				Viewport folded = new Viewport(frustum, p);
+
+				Vector3d last = seen[s][f];
+				boolean moved = last == null || !last.equals(p);
+				float pitch = camera.getXRot();
+				float yaw = camera.getYRot();
+				boolean graphChanged = last == null || immediately
+					|| last.distanceSquared(p) > 0.25
+					|| Math.abs(pitch - lastPitch[s][f]) > 0.5F
+					|| Math.abs(yaw - lastYaw[s][f]) > 0.5F
+					|| shadow != lastShadow[f];
+				if (graphChanged) {
+					manager.markGraphDirty();
+					lastShadow[f] = shadow;
+					lastPitch[s][f] = pitch;
+					lastYaw[s][f] = yaw;
+					seen[s][f] = p;
+				}
+				manager.prepareFrame(p);
+				if (moved && last != null && f != SeamLayout.SPACE) {
+					manager.processGFNIMovement(new CameraMovement(last, p));
+				}
+				position[f] = p;
+				motion[f] = m;
+
+				for (int i = 0; i < maxUpdates; i++) {
+					if (manager.needsUpdate()) {
+						manager.update(camera, folded, spectator);
+					}
+					manager.cleanupAndFlip();
+					manager.updateChunks(immediately);
+					manager.uploadChunks();
+					if (!manager.needsUpdate()) {
+						break;
+					}
+				}
+				manager.finalizeRenderLists(folded);
+				manager.tickVisibleRenders();
+				drawn[f] = true;
 			}
-			manager.finalizeRenderLists(folded);
-			manager.tickVisibleRenders();
-			drawn[f] = true;
+		} finally {
+			working = -1;
 		}
-		working = -1;
 	}
 
 	private static Matrix4f turnMatrix(int face, int[] m) {
@@ -299,28 +303,33 @@ public final class SeamFaces {
 		if (!solid && !translucent) {
 			return;
 		}
-		boolean faceUniforms = SeamClient.IRIS;
-		for (int f = 0; f < FACES; f++) {
-			if (!drawn[f]) {
-				continue;
+		boolean faceUniforms = SeamClient.IRIS && dev.cubism.client.compat.iris.CubeShaderPatch.packInUse();
+		try {
+			for (int f = 0; f < FACES; f++) {
+				if (!drawn[f]) {
+					continue;
+				}
+				if (faceUniforms) {
+					IrisFaceUniforms.beginFace(motion[f]);
+				}
+				working = f;
+				ChunkRenderMatrices turned = folded(f, matrices, motion[f]);
+				Vector3d p = position[f];
+				RenderSectionManager manager = managers[f];
+				if (solid) {
+					manager.renderLayer(turned, DefaultTerrainRenderPasses.SOLID, p.x, p.y, p.z);
+					manager.renderLayer(turned, DefaultTerrainRenderPasses.CUTOUT, p.x, p.y, p.z);
+				} else {
+					manager.renderLayer(turned, DefaultTerrainRenderPasses.TRANSLUCENT, p.x, p.y, p.z);
+				}
 			}
+		} finally {
+			working = -1;
 			if (faceUniforms) {
-				IrisFaceUniforms.beginFace(motion[f]);
-			}
-			working = f;
-			ChunkRenderMatrices turned = folded(f, matrices, motion[f]);
-			Vector3d p = position[f];
-			RenderSectionManager manager = managers[f];
-			if (solid) {
-				manager.renderLayer(turned, DefaultTerrainRenderPasses.SOLID, p.x, p.y, p.z);
-				manager.renderLayer(turned, DefaultTerrainRenderPasses.CUTOUT, p.x, p.y, p.z);
+				IrisFaceUniforms.endFaces();
 			} else {
-				manager.renderLayer(turned, DefaultTerrainRenderPasses.TRANSLUCENT, p.x, p.y, p.z);
+				FaceLightBlend.restoreLightTexture();
 			}
-		}
-		working = -1;
-		if (faceUniforms) {
-			IrisFaceUniforms.endFaces();
 		}
 	}
 
@@ -330,38 +339,28 @@ public final class SeamFaces {
 	) {
 		BlockEntityRenderDispatcher dispatcher = Minecraft.getInstance().getBlockEntityRenderDispatcher();
 		MultiBufferSource.BufferSource bufferSource = bufferBuilders.bufferSource();
-		try {
-			for (int f = 0; f < FACES; f++) {
-				if (!drawn[f]) {
+		dispatcher.prepare(level, camera, Minecraft.getInstance().hitResult);
+		for (int f = 0; f < FACES; f++) {
+			if (!drawn[f]) {
+				continue;
+			}
+			Vector3d p = position[f];
+			Matrix4f turn = turnMatrix(f, motion[f]);
+			RenderSectionManager manager = managers[f];
+			var lists = manager.getRenderLists().iterator(false);
+			while (lists.hasNext()) {
+				ChunkRenderList renderList = lists.next();
+				RenderRegion region = renderList.getRegion();
+				if (region == null) {
 					continue;
 				}
-				Vector3d p = position[f];
-				Matrix4f turn = turnMatrix(f, motion[f]);
-				dispatcher.prepare(level, camera, Minecraft.getInstance().hitResult);
-				RenderSectionManager manager = managers[f];
-				var lists = manager.getRenderLists().iterator(false);
-				while (lists.hasNext()) {
-					ChunkRenderList renderList = lists.next();
-					RenderRegion region = renderList.getRegion();
-					if (region == null) {
+				ByteIterator ids = renderList.sectionsWithEntitiesIterator();
+				while (ids != null && ids.hasNext()) {
+					RenderSection section = region.getSection(ids.nextByteAsInt());
+					if (section == null) {
 						continue;
 					}
-					ByteIterator ids = renderList.sectionsWithEntitiesIterator();
-					while (ids != null && ids.hasNext()) {
-						RenderSection section = region.getSection(ids.nextByteAsInt());
-						if (section == null) {
-							continue;
-						}
-						BlockEntity[] blockEntities = section.getCulledBlockEntities();
-						if (blockEntities != null) {
-							for (BlockEntity blockEntity : blockEntities) {
-								renderBlockEntity(dispatcher, blockEntity, tickDelta, poseStack, bufferSource, turn, p);
-							}
-						}
-					}
-				}
-				for (RenderSection section : manager.getSectionsWithGlobalEntities()) {
-					BlockEntity[] blockEntities = section.getGlobalBlockEntities();
+					BlockEntity[] blockEntities = section.getCulledBlockEntities();
 					if (blockEntities != null) {
 						for (BlockEntity blockEntity : blockEntities) {
 							renderBlockEntity(dispatcher, blockEntity, tickDelta, poseStack, bufferSource, turn, p);
@@ -369,8 +368,14 @@ public final class SeamFaces {
 					}
 				}
 			}
-		} finally {
-			dispatcher.prepare(level, camera, Minecraft.getInstance().hitResult);
+			for (RenderSection section : manager.getSectionsWithGlobalEntities()) {
+				BlockEntity[] blockEntities = section.getGlobalBlockEntities();
+				if (blockEntities != null) {
+					for (BlockEntity blockEntity : blockEntities) {
+						renderBlockEntity(dispatcher, blockEntity, tickDelta, poseStack, bufferSource, turn, p);
+					}
+				}
+			}
 		}
 	}
 

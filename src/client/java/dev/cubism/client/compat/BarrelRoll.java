@@ -28,6 +28,7 @@ public final class BarrelRoll {
 				getRoll = lookup.findVirtual(api, "doABarrelRoll$getRoll", MethodType.methodType(float.class));
 			} catch (ReflectiveOperationException e) {
 				isRolling = null;
+				getRoll = null;
 			}
 		}
 		IS_ROLLING = isRolling;
@@ -47,7 +48,7 @@ public final class BarrelRoll {
 	/** The roll in degrees. The camera rolls by its negative about the look. */
 	public static float roll(Entity entity) {
 		try {
-			return (float) GET_ROLL.invoke(entity);
+			return GET_ROLL != null ? (float) GET_ROLL.invoke(entity) : 0.0F;
 		} catch (Throwable e) {
 			return 0.0F;
 		}

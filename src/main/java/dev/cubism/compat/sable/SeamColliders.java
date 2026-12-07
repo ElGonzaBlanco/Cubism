@@ -61,6 +61,9 @@ public final class SeamColliders {
 							cachedChunk = level.getChunk(cx, cz, ChunkStatus.FULL, false);
 						}
 						BlockState ownerState = cachedChunk != null ? cachedChunk.getBlockState(mpos.set(owner[0], owner[1], owner[2])) : Blocks.AIR.defaultBlockState();
+						if (ownerState.isAir()) {
+							continue;
+						}
 						state = SeamStates.turnForMesh(layout, ownerState, layout.faceIndexAt(owner[0]), layout.faceIndexAt(wx));
 					} else {
 						continue;

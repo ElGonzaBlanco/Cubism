@@ -10,6 +10,7 @@ import org.spongepowered.asm.mixin.Unique;
 @Mixin(value = ServerSubLevel.class, remap = false)
 public abstract class ServerSubLevelMixin implements CubismSubLevelGravity {
 	@Unique private final Vector3d cubism$prevLocalUp = new Vector3d();
+	@Unique private final Vector3d cubism$prevTransportOmega = new Vector3d();
 	@Unique private boolean cubism$hasPrevLocalUp;
 
 	@Override
@@ -31,5 +32,10 @@ public abstract class ServerSubLevelMixin implements CubismSubLevelGravity {
 	@Override
 	public void cubism$clearPrevLocalUp() {
 		this.cubism$hasPrevLocalUp = false;
+	}
+
+	@Override
+	public Vector3d cubism$prevTransportOmega() {
+		return this.cubism$prevTransportOmega;
 	}
 }

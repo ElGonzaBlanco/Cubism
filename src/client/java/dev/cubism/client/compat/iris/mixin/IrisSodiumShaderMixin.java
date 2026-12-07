@@ -19,7 +19,7 @@ public abstract class IrisSodiumShaderMixin {
 
 	@Inject(method = "begin", at = @At("RETURN"))
 	private void cubism$faceFrame(TerrainRenderPass pass, CallbackInfo ci) {
-		if (SeamClient.IRIS && this.activeProgram != null) {
+		if (SeamClient.IRIS && dev.cubism.client.compat.iris.CubeShaderPatch.packInUse() && this.activeProgram != null) {
 			IrisFaceUniforms.onSetup(this.activeProgram.handle());
 		}
 	}

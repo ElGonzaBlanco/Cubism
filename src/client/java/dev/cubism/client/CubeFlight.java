@@ -67,6 +67,29 @@ public final class CubeFlight {
 
 	private CubeFlight() {}
 
+	/** Resets per-world flight/camera state and closes any open look log. */
+	public static void reset() {
+		weight = 0.0F;
+		weightO = 0.0F;
+		wideWeight = 0.0F;
+		wideWeightO = 0.0F;
+		lockWeight = 0.0F;
+		lockWeightO = 0.0F;
+		hasLastLocked = false;
+		hasSpaceFrame = false;
+		inFrame = false;
+		viewOffset = Vec3.ZERO;
+		viewOffsetO = Vec3.ZERO;
+		viewFace = -1;
+		RECENT_TICKS.clear();
+		traceTicksLeft = 0;
+		lookTicksLeft = 0;
+		if (lookLog != null) {
+			lookLog.close();
+			lookLog = null;
+		}
+	}
+
 	/**
 	 * Where the view frame of the player is taken, as an offset from the player. The turn over an edge depends on the
 	 * height, so a step of a stair or a slab tilted the view by a few degrees in one tick, and a jump bobbed it. On foot
@@ -149,7 +172,12 @@ public final class CubeFlight {
 		}
 		float crossYRot = player.getYRot();
 		float crossXRot = player.getXRot();
-		tickSpaceFrame(player);
+		if (SeamInteraction.isRidingSubLevel(player)) {
+			hasSpaceFrame = false;
+			screenUpState = ScreenUp.NONE;
+		} else {
+			tickSpaceFrame(player);
+		}
 		tickViewY(player, flies);
 		carryLook(player);
 		traceTick(player);
@@ -371,7 +399,8 @@ public final class CubeFlight {
 	 */
 	public static float steadfastWobble(LocalPlayer player, float partialTicks) {
 		MobEffectInstance effect = player.getEffect(GravityLock.STEADFAST);
-		if (effect == null || effect.isAmbient() || effect.isInfiniteDuration()) {
+		if (effect == null || effect.isAmbient() || effect.isInfiniteDuration()
+			|| player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.FEET).is(GravityLock.HEAVY_BOOTS.get())) {
 			return 0.0F;
 		}
 		float left = effect.getDuration() - partialTicks;
@@ -578,7 +607,8 @@ public final class CubeFlight {
 	public static Quaternionf viewFrame(Entity entity, float partialTicks) {
 		SeamLayout layout = SeamLayout.of(entity.level());
 		// Under Steadfast the pull stays straight down in the face frame, so the view does too.
-		if (layout == null) {
+		// When riding a Sable sublevel, Sable already rotates the camera with the contraption.
+		if (layout == null || SeamInteraction.isRidingSubLevel(entity)) {
 			return new Quaternionf();
 		}
 		return withLock(layout, entity, partialTicks, () -> freeViewFrame(layout, entity, partialTicks));
@@ -798,7 +828,7 @@ public final class CubeFlight {
 	 */
 	private static void cross(LocalPlayer player, boolean flies) {
 		SeamLayout layout = SeamLayout.of(player.level());
-		if (layout == null || !flies && SeamInteraction.isTrackingSubLevel(player)) {
+		if (layout == null || SeamInteraction.isRidingSubLevel(player) || !flies && SeamInteraction.isTrackingSubLevel(player)) {
 			return;
 		}
 		// A ridden vehicle carries the player over, as the player alone would cross.

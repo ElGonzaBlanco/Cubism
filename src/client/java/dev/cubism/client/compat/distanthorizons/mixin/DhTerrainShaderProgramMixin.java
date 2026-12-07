@@ -43,10 +43,10 @@ public abstract class DhTerrainShaderProgramMixin extends GlShaderProgram {
 	}
 
 	@Inject(method = "render", at = @At("HEAD"))
-	private void cubism$refillSecondaryUniforms(
+	private void cubism$refillFaceUniforms(
 		RenderParam param, EDhApiTerrainRenderPass pass, IDhApiReadOnlyList<?> containers, CallbackInfo ci
 	) {
-		if (SeamClient.layout != null && DhFaces.isSecondaryRender()) {
+		if (SeamClient.layout != null && DhFaces.activeRenderFace() >= 0) {
 			int savedFrame = this.frameIndexMod8;
 			this.fillUniformData(param.apiCopy);
 			this.frameIndexMod8 = savedFrame;
@@ -68,6 +68,6 @@ public abstract class DhTerrainShaderProgramMixin extends GlShaderProgram {
 			(float) (layout.centerY - DhFaces.activeRenderCamY()),
 			(float) (-DhFaces.activeRenderCamZ())
 		));
-		this.trySetUniform(this.cubism$uCore, (float) layout.radius);
+		this.trySetUniform(this.cubism$uCore, (float) (layout.radius + layout.openHeight));
 	}
 }

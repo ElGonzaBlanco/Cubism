@@ -61,7 +61,7 @@ public final class StructureVerifier {
 		RegistryAccess registries, Holder<NoiseGeneratorSettings> settings, HolderGetter<NormalNoise.NoiseParameters> noises, MultiNoiseBiomeSource biomes,
 		HolderLookup<StructureSet> sets, CubeSettings cube, long seed, StructureTemplateManager templates, LevelHeightAccessor heights
 	) {
-		this.layout = new SeamLayout(cube.diameterChunks());
+		this.layout = SeamLayout.of(cube);
 		this.registries = registries;
 		this.templates = templates;
 		this.heights = heights;
@@ -69,11 +69,7 @@ public final class StructureVerifier {
 		this.generator = new NoiseBasedChunkGenerator(biomes, settings);
 		CubePlanetMath.setEdgeRounding(cube.edgeRounding());
 		RandomState random = RandomState.create(settings.value(), noises, seed);
-		((SeamRandomState) (Object) random).cubism$enableSeams(this.layout);
-		if (cube.shiftsClimate()) {
-			RandomStateAccessor router = (RandomStateAccessor) (Object) random;
-			router.cubism$setRouter(CubeDensityFunctions.withClimateShift(router.cubism$getRouter(), cube.temperature(), cube.humidity()));
-		}
+		((SeamRandomState) (Object) random).cubism$enableSeams(this.layout, 0, cube.temperature(), cube.humidity());
 		this.state = ChunkGeneratorStructureState.createForNormal(random, seed, biomes, sets);
 		StructureMargins.register(this.state, this.layout);
 	}

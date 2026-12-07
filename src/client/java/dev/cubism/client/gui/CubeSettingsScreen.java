@@ -30,7 +30,7 @@ final class CubeSettingsScreen extends Screen {
 
 	private final Screen parent;
 	private final Consumer<CubeSettings> onDone;
-	private final HeaderAndFooterLayout layout = new HeaderAndFooterLayout(this);
+	private HeaderAndFooterLayout layout = new HeaderAndFooterLayout(this);
 	private CubeSettings settings;
 	private StringWidget pregenLabel;
 	private CycleButton<CubeSettings.Pregen> pregenButton;
@@ -44,6 +44,7 @@ final class CubeSettingsScreen extends Screen {
 
 	@Override
 	protected void init() {
+		this.layout = new HeaderAndFooterLayout(this);
 		this.layout.addTitleHeader(this.title, this.font);
 		LinearLayout content = this.layout.addToContents(LinearLayout.vertical().spacing(6));
 		content.defaultCellSetting().alignHorizontallyCenter();
@@ -90,15 +91,24 @@ final class CubeSettingsScreen extends Screen {
 		rounding.setTooltip(Tooltip.create(Component.translatable("cubism.customize.edge_rounding.tooltip")));
 
 		LinearLayout row4 = content.addChild(LinearLayout.horizontal().spacing(8));
-		row4.addChild(slider(
+		IntSlider[] depthSliders = new IntSlider[2];
+		depthSliders[0] = row4.addChild(slider(
 			half, 1, CubePlanetMath.MAX_CRUST_DEPTH - 1, this.settings.deepslateDepth(),
 			blocks -> Component.translatable("cubism.customize.deepslate_depth", blocks),
-			blocks -> this.update(this.settings.withLayerDepths(blocks, Math.max(blocks + 1, this.settings.coreDepth())))
+			blocks -> {
+				int core = Math.max(blocks + 1, this.settings.coreDepth());
+				this.update(this.settings.withLayerDepths(blocks, core));
+				if (depthSliders[1] != null) depthSliders[1].setIntValue(core);
+			}
 		));
-		row4.addChild(slider(
+		depthSliders[1] = row4.addChild(slider(
 			half, 2, CubePlanetMath.MAX_CRUST_DEPTH, this.settings.coreDepth(),
 			blocks -> Component.translatable("cubism.customize.core_depth", blocks),
-			blocks -> this.update(this.settings.withLayerDepths(Math.min(this.settings.deepslateDepth(), blocks - 1), blocks))
+			blocks -> {
+				int deepslate = Math.min(this.settings.deepslateDepth(), blocks - 1);
+				this.update(this.settings.withLayerDepths(deepslate, blocks));
+				if (depthSliders[0] != null) depthSliders[0].setIntValue(deepslate);
+			}
 		));
 
 		LinearLayout row5 = content.addChild(LinearLayout.horizontal().spacing(8));
@@ -192,21 +202,44 @@ final class CubeSettingsScreen extends Screen {
 		return Component.translatable(key, shift == 0 ? Component.translatable("cubism.customize.climate.normal") : Component.literal(String.format("%+d%%", shift)));
 	}
 
-	private static AbstractSliderButton slider(int width, int min, int max, int initial, IntFunction<Component> text, IntConsumer onChange) {
-		return new AbstractSliderButton(0, 0, width, 20, text.apply(initial), (double) (initial - min) / (max - min)) {
-			private int current = initial;
+	private static final class IntSlider extends AbstractSliderButton {
+		private final int min;
+		private final int max;
+		private final IntFunction<Component> text;
+		private final IntConsumer onChange;
+		private int current;
 
-			@Override
-			protected void updateMessage() {
-				this.setMessage(text.apply(this.current));
-			}
+		IntSlider(int width, int min, int max, int initial, IntFunction<Component> text, IntConsumer onChange) {
+			super(0, 0, width, 20, text.apply(initial), (double) (initial - min) / (max - min));
+			this.min = min;
+			this.max = max;
+			this.text = text;
+			this.onChange = onChange;
+			this.current = initial;
+		}
 
-			@Override
-			protected void applyValue() {
-				this.current = Mth.clamp(min + (int) Math.round(this.value * (max - min)), min, max);
-				onChange.accept(this.current);
-			}
-		};
+		void setIntValue(int value) {
+			int clamped = Mth.clamp(value, this.min, this.max);
+			if (clamped == this.current) return;
+			this.current = clamped;
+			this.value = (double) (clamped - this.min) / (this.max - this.min);
+			this.updateMessage();
+		}
+
+		@Override
+		protected void updateMessage() {
+			this.setMessage(this.text.apply(this.current));
+		}
+
+		@Override
+		protected void applyValue() {
+			this.current = Mth.clamp(this.min + (int) Math.round(this.value * (this.max - this.min)), this.min, this.max);
+			this.onChange.accept(this.current);
+		}
+	}
+
+	private static IntSlider slider(int width, int min, int max, int initial, IntFunction<Component> text, IntConsumer onChange) {
+		return new IntSlider(width, min, max, initial, text, onChange);
 	}
 
 	private void update(CubeSettings settings) {

@@ -144,7 +144,7 @@ public class CustomizeCubismScreen extends Screen {
 	);
 
 	private final CreateWorldScreen parent;
-	private final HeaderAndFooterLayout layout = new HeaderAndFooterLayout(this, 33, 64);
+	private HeaderAndFooterLayout layout = new HeaderAndFooterLayout(this, 33, 64);
 	private final HolderGetter<NormalNoise.NoiseParameters> noises;
 	private final HolderLookup<StructureSet> structureSets;
 	private final NoiseGeneratorSettings noiseSettings;
@@ -233,6 +233,9 @@ public class CustomizeCubismScreen extends Screen {
 
 	@Override
 	protected void init() {
+		boolean showDirections = this.compass == null || this.compass.on();
+		boolean showLayers = this.layers != null && this.layers.on();
+		this.layout = new HeaderAndFooterLayout(this, 33, 64);
 		this.layout.addTitleHeader(this.title, this.font);
 
 		this.biomeList = this.addRenderableWidget(new FilterList<>(
@@ -247,9 +250,11 @@ public class CustomizeCubismScreen extends Screen {
 		this.biomeList.setMarkAction(this::highlight);
 		this.structureList.setMarkAction(this::pin);
 		this.preview = this.addRenderableWidget(new CubePreviewWidget());
-		this.compass = this.addRenderableWidget(new IconToggle(COMPASS_ICON, "cubism.customize.directions", true, this.preview::setShowDirections));
+		this.preview.setShowDirections(showDirections);
+		this.preview.setCutaway(showLayers);
+		this.compass = this.addRenderableWidget(new IconToggle(COMPASS_ICON, "cubism.customize.directions", showDirections, this.preview::setShowDirections));
 		this.preview.addOverlay(this.compass);
-		this.layers = this.addRenderableWidget(new IconToggle(PICKAXE_ICON, "cubism.customize.layers", false, cutaway -> {
+		this.layers = this.addRenderableWidget(new IconToggle(PICKAXE_ICON, "cubism.customize.layers", showLayers, cutaway -> {
 			this.preview.setCutaway(cutaway);
 			this.refreshClimateButton();
 		}));

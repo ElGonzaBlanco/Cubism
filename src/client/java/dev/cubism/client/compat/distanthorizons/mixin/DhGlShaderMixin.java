@@ -21,7 +21,7 @@ public abstract class DhGlShaderMixin {
 		    fragColor = vertexColor;
 		    if (uCubismActive != 0) {
 		        vec3 cubismRel = vertexWorldPos - uCubismFaceOrigin;
-		        if (max(abs(cubismRel.x), max(abs(cubismRel.y), abs(cubismRel.z))) > uCubismCore + 96.0
+		        if (max(abs(cubismRel.x), max(abs(cubismRel.y), abs(cubismRel.z))) > uCubismCore
 		            || cubismRel.y < max(abs(cubismRel.x), abs(cubismRel.z)) - 0.5) {
 		            discard;
 		        }

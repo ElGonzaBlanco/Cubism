@@ -6,7 +6,8 @@ import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.jspecify.annotations.Nullable;
 import org.lwjgl.BufferUtils;
-import org.lwjgl.opengl.GL46C;
+import org.lwjgl.opengl.GL20C;
+import org.lwjgl.opengl.GL41C;
 
 /**
  * Shader packs read the world through one frame per frame: the gbuffer and shadow model view matrices and the camera
@@ -20,10 +21,19 @@ public final class IrisFaceUniforms {
 	private static final String[] INVERSES = {"gbufferModelViewInverse", "shadowModelViewInverse"};
 	private static final String[] POSITIONS = {"cameraPosition", "previousCameraPosition"};
 
+	private static final FloatBuffer SCRATCH_FLOATS = BufferUtils.createFloatBuffer(16);
+	private static final Matrix4f IDENTITY = new Matrix4f();
+	private static final Matrix4f SCRATCH_TURN = new Matrix4f();
+	private static final Matrix4f SCRATCH_MAT4 = new Matrix4f();
+	private static final Matrix3f SCRATCH_TURN3 = new Matrix3f();
+	private static final Matrix3f SCRATCH_MAT3 = new Matrix3f();
+
 	/** The motion {@code s_camera = R s_face + t} of the face that draws, or null outside a folded face. */
 	private static int @Nullable [] motion;
-	/** The values of the camera face in each program that a folded face changed this draw, to put back afterwards. */
-	private static final Int2ObjectOpenHashMap<Saved> SAVED = new Int2ObjectOpenHashMap<>();
+	/** Cached uniform locations per GL program (cleared on shader pack reload). */
+	private static final Int2ObjectOpenHashMap<Saved> CACHE = new Int2ObjectOpenHashMap<>();
+	/** Programs whose camera-face values were snapshotted and modified during the current draw pass. */
+	private static final Int2ObjectOpenHashMap<Saved> ACTIVE = new Int2ObjectOpenHashMap<>();
 	/** The program that Iris set up last, which stays bound until the pipeline changes. */
 	private static int lastProgram = -1;
 
@@ -33,34 +43,64 @@ public final class IrisFaceUniforms {
 		return motion;
 	}
 
+	/** Clears cached program uniform locations (called on shader pack reload). */
+	public static void clearCache() {
+		CACHE.clear();
+		ACTIVE.clear();
+		lastProgram = -1;
+		motion = null;
+	}
+
+	private static @Nullable Saved acquire(int program) {
+		if (program <= 0 || !GL20C.glIsProgram(program)) {
+			return null;
+		}
+		Saved saved = ACTIVE.get(program);
+		if (saved == null) {
+			saved = CACHE.computeIfAbsent(program, Saved::new);
+			saved.snapshot();
+			ACTIVE.put(program, saved);
+		}
+		return saved;
+	}
+
 	public static void beginFace(int[] faceMotion) {
+		if (!CubeShaderPatch.packInUse()) {
+			return;
+		}
 		motion = faceMotion;
 		// The backend binds a pipeline, and Iris sets up its program, only when the pipeline changes. Sodium draws the
 		// camera face first, and the translucent pass of every face uses the same pipeline, so no setup runs for the
 		// folded faces after it. The values go straight into the program that is bound and every one set up so far.
-		if (lastProgram >= 0) {
-			SAVED.computeIfAbsent(lastProgram, Saved::new);
+		if (lastProgram > 0) {
+			acquire(lastProgram);
 		}
-		for (Saved saved : SAVED.values()) {
+		for (Saved saved : ACTIVE.values()) {
 			saved.apply(faceMotion);
 		}
 	}
 
 	public static void endFaces() {
 		motion = null;
-		for (Saved saved : SAVED.values()) {
+		for (Saved saved : ACTIVE.values()) {
 			saved.restore();
 		}
-		SAVED.clear();
+		ACTIVE.clear();
 		lastProgram = -1;
 	}
 
 	/** Iris sets up the program for every draw, so this runs after Iris has written the values of the camera face. */
 	public static void onSetup(int program) {
+		if (!CubeShaderPatch.packInUse()) {
+			return;
+		}
 		lastProgram = program;
 		int[] m = motion;
 		if (m != null) {
-			SAVED.computeIfAbsent(program, Saved::new).apply(m);
+			Saved saved = acquire(program);
+			if (saved != null) {
+				saved.apply(m);
+			}
 		}
 	}
 
@@ -75,72 +115,85 @@ public final class IrisFaceUniforms {
 		private final int faceTurnAt;
 		private final int[] positionAt = new int[POSITIONS.length];
 		private final float[][] positions = new float[POSITIONS.length][3];
-		private final FloatBuffer floats = BufferUtils.createFloatBuffer(16);
 
 		Saved(int program) {
 			this.program = program;
 			for (int i = 0; i < MATRICES.length; i++) {
-				this.matrixAt[i] = GL46C.glGetUniformLocation(program, MATRICES[i]);
-				this.matrices[i] = this.readMatrix(this.matrixAt[i]);
-			}
-			for (int i = 0; i < INVERSES.length; i++) {
-				this.inverseAt[i] = GL46C.glGetUniformLocation(program, INVERSES[i]);
-				this.inverses[i] = this.readMatrix(this.inverseAt[i]);
-			}
-			this.normalAt = GL46C.glGetUniformLocation(program, "iris_NormalMat");
-			if (this.normalAt >= 0) {
-				this.floats.clear();
-				GL46C.glGetUniformfv(program, this.normalAt, this.floats);
-				this.normalMatrix = new Matrix3f().set(this.floats);
-			} else {
-				this.normalMatrix = null;
-			}
-			// The patched pack lays out its voxel volumes in the frame of the camera face with it. Iris keeps it at the identity.
-			this.faceTurnAt = GL46C.glGetUniformLocation(program, "cubism_faceTurnMat4");
-			for (int i = 0; i < POSITIONS.length; i++) {
-				this.positionAt[i] = GL46C.glGetUniformLocation(program, POSITIONS[i]);
-				if (this.positionAt[i] >= 0) {
-					this.floats.clear();
-					GL46C.glGetUniformfv(program, this.positionAt[i], this.floats);
-					this.floats.get(0, this.positions[i]);
+				this.matrixAt[i] = GL20C.glGetUniformLocation(program, MATRICES[i]);
+				if (this.matrixAt[i] >= 0) {
+					this.matrices[i] = new Matrix4f();
 				}
 			}
-		}
-
-		private @Nullable Matrix4f readMatrix(int location) {
-			if (location < 0) {
-				return null;
+			for (int i = 0; i < INVERSES.length; i++) {
+				this.inverseAt[i] = GL20C.glGetUniformLocation(program, INVERSES[i]);
+				if (this.inverseAt[i] >= 0) {
+					this.inverses[i] = new Matrix4f();
+				}
 			}
-			this.floats.clear();
-			GL46C.glGetUniformfv(this.program, location, this.floats);
-			return new Matrix4f().set(this.floats);
+			this.normalAt = GL20C.glGetUniformLocation(program, "iris_NormalMat");
+			this.normalMatrix = this.normalAt >= 0 ? new Matrix3f() : null;
+			// The patched pack lays out its voxel volumes in the frame of the camera face with it. Iris keeps it at the identity.
+			this.faceTurnAt = GL20C.glGetUniformLocation(program, "cubism_faceTurnMat4");
+			for (int i = 0; i < POSITIONS.length; i++) {
+				this.positionAt[i] = GL20C.glGetUniformLocation(program, POSITIONS[i]);
+			}
 		}
 
-		void apply(int[] m) {
-			// Columns of the turn are the columns of R, the same turn that folds the face into the camera face.
-			Matrix4f turn = new Matrix4f(m[0], m[3], m[6], 0, m[1], m[4], m[7], 0, m[2], m[5], m[8], 0, 0, 0, 0, 1);
+		void snapshot() {
 			for (int i = 0; i < MATRICES.length; i++) {
 				if (this.matrices[i] != null) {
-					this.writeMatrix(this.matrixAt[i], new Matrix4f(this.matrices[i]).mul(turn));
+					SCRATCH_FLOATS.clear();
+					GL20C.glGetUniformfv(this.program, this.matrixAt[i], SCRATCH_FLOATS);
+					this.matrices[i].set(SCRATCH_FLOATS);
 				}
 			}
 			for (int i = 0; i < INVERSES.length; i++) {
 				if (this.inverses[i] != null) {
-					this.writeMatrix(this.inverseAt[i], new Matrix4f(turn).transpose().mul(this.inverses[i]));
+					SCRATCH_FLOATS.clear();
+					GL20C.glGetUniformfv(this.program, this.inverseAt[i], SCRATCH_FLOATS);
+					this.inverses[i].set(SCRATCH_FLOATS);
+				}
+			}
+			if (this.normalMatrix != null) {
+				SCRATCH_FLOATS.clear();
+				GL20C.glGetUniformfv(this.program, this.normalAt, SCRATCH_FLOATS);
+				this.normalMatrix.set(SCRATCH_FLOATS);
+			}
+			for (int i = 0; i < POSITIONS.length; i++) {
+				if (this.positionAt[i] >= 0) {
+					SCRATCH_FLOATS.clear();
+					GL20C.glGetUniformfv(this.program, this.positionAt[i], SCRATCH_FLOATS);
+					SCRATCH_FLOATS.get(0, this.positions[i]);
+				}
+			}
+		}
+
+		void apply(int[] m) {
+			// Columns of the turn are the columns of R, the same turn that folds the face into the camera face.
+			SCRATCH_TURN.set(m[0], m[3], m[6], 0, m[1], m[4], m[7], 0, m[2], m[5], m[8], 0, 0, 0, 0, 1);
+			for (int i = 0; i < MATRICES.length; i++) {
+				if (this.matrices[i] != null) {
+					this.writeMatrix(this.matrixAt[i], SCRATCH_MAT4.set(this.matrices[i]).mul(SCRATCH_TURN));
+				}
+			}
+			for (int i = 0; i < INVERSES.length; i++) {
+				if (this.inverses[i] != null) {
+					this.writeMatrix(this.inverseAt[i], SCRATCH_MAT4.set(SCRATCH_TURN).transpose().mul(this.inverses[i]));
 				}
 			}
 			if (this.normalMatrix != null) {
 				// The program takes the normal matrix from the camera face, as it does not read the matrix of the draw.
-				this.writeNormal(new Matrix3f(this.normalMatrix).mul(new Matrix3f(turn)));
+				SCRATCH_TURN3.set(SCRATCH_TURN);
+				this.writeNormal(SCRATCH_MAT3.set(this.normalMatrix).mul(SCRATCH_TURN3));
 			}
 			if (this.faceTurnAt >= 0) {
-				this.writeMatrix(this.faceTurnAt, turn);
+				this.writeMatrix(this.faceTurnAt, SCRATCH_TURN);
 			}
 			for (int i = 0; i < POSITIONS.length; i++) {
 				if (this.positionAt[i] >= 0) {
 					float[] p = this.positions[i];
 					float x = p[0] - m[9], y = p[1] - m[10], z = p[2] - m[11];
-					GL46C.glProgramUniform3f(this.program, this.positionAt[i],
+					GL41C.glProgramUniform3f(this.program, this.positionAt[i],
 						m[0] * x + m[3] * y + m[6] * z, m[1] * x + m[4] * y + m[7] * z, m[2] * x + m[5] * y + m[8] * z);
 				}
 			}
@@ -151,7 +204,7 @@ public final class IrisFaceUniforms {
 				this.writeNormal(this.normalMatrix);
 			}
 			if (this.faceTurnAt >= 0) {
-				this.writeMatrix(this.faceTurnAt, new Matrix4f());
+				this.writeMatrix(this.faceTurnAt, IDENTITY);
 			}
 			for (int i = 0; i < MATRICES.length; i++) {
 				if (this.matrices[i] != null) {
@@ -166,7 +219,7 @@ public final class IrisFaceUniforms {
 			for (int i = 0; i < POSITIONS.length; i++) {
 				if (this.positionAt[i] >= 0) {
 					float[] p = this.positions[i];
-					GL46C.glProgramUniform3f(this.program, this.positionAt[i], p[0], p[1], p[2]);
+					GL41C.glProgramUniform3f(this.program, this.positionAt[i], p[0], p[1], p[2]);
 				}
 			}
 		}
@@ -176,15 +229,15 @@ public final class IrisFaceUniforms {
 		}
 
 		private void writeMatrix3(int location, Matrix3f value) {
-			this.floats.clear();
-			value.get(this.floats);
-			GL46C.glProgramUniformMatrix3fv(this.program, location, false, this.floats);
+			SCRATCH_FLOATS.clear();
+			value.get(SCRATCH_FLOATS);
+			GL41C.glProgramUniformMatrix3fv(this.program, location, false, SCRATCH_FLOATS);
 		}
 
 		private void writeMatrix(int location, Matrix4f value) {
-			this.floats.clear();
-			value.get(this.floats);
-			GL46C.glProgramUniformMatrix4fv(this.program, location, false, this.floats);
+			SCRATCH_FLOATS.clear();
+			value.get(SCRATCH_FLOATS);
+			GL41C.glProgramUniformMatrix4fv(this.program, location, false, SCRATCH_FLOATS);
 		}
 	}
 }

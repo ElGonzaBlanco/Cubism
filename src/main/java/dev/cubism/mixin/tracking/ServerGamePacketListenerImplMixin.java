@@ -41,7 +41,14 @@ public abstract class ServerGamePacketListenerImplMixin {
 	 * A player crosses a diagonal on its own client. The first movement in the new face region makes the same crossing
 	 * here, so the rest of the check sees a short move.
 	 */
-	@Inject(method = "handleMovePlayer", at = @At("HEAD"))
+	@Inject(
+		method = "handleMovePlayer",
+		at = @At(
+			value = "INVOKE",
+			target = "Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/server/level/ServerLevel;)V",
+			shift = At.Shift.AFTER
+		)
+	)
 	private void cubism$followClientCrossing(ServerboundMovePlayerPacket packet, CallbackInfo ci) {
 		SeamLayout layout = SeamLayout.of(this.player.level());
 		if (layout == null || this.player.isPassenger() || !packet.hasPosition()) {
@@ -78,7 +85,14 @@ public abstract class ServerGamePacketListenerImplMixin {
 	@Shadow private double vehicleLastGoodZ;
 
 	/** The vehicle that a player steers crosses on that client too, and the server follows the same way. */
-	@Inject(method = "handleMoveVehicle", at = @At("HEAD"))
+	@Inject(
+		method = "handleMoveVehicle",
+		at = @At(
+			value = "INVOKE",
+			target = "Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/server/level/ServerLevel;)V",
+			shift = At.Shift.AFTER
+		)
+	)
 	private void cubism$followClientVehicleCrossing(ServerboundMoveVehiclePacket packet, CallbackInfo ci) {
 		SeamLayout layout = SeamLayout.of(this.player.level());
 		Entity vehicle = this.player.getRootVehicle();

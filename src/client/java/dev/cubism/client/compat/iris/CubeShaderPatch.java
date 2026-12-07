@@ -1,11 +1,11 @@
 package dev.cubism.client.compat.iris;
 
-import dev.cubism.client.compat.sodium.SeamFaces;
-
 import dev.cubism.client.SeamClient;
 import dev.cubism.client.render.CubeSky;
 import dev.cubism.cube.SeamLayout;
 import java.nio.file.Path;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import net.minecraft.client.Minecraft;
 import net.irisshaders.iris.api.v0.IrisApi;
 import net.irisshaders.iris.gl.uniform.UniformHolder;
@@ -496,17 +496,23 @@ public final class CubeShaderPatch {
 
 	/** True when the shader pack in use took the patch, so it lights with the real sun. */
 	public static boolean active() {
-		return active;
+		return active && packInUse();
 	}
 
 	public static boolean packInUse() {
 		return IrisApi.getInstance().isShaderPackInUse();
 	}
 
+	/** Called when Iris starts reading a pack so a failed prior load cannot leak {@code pending}. */
+	public static void beginPack() {
+		pending = false;
+	}
+
 	/** Called when Iris has read all the files of a pack. */
 	public static void finishPack() {
 		active = pending;
 		pending = false;
+		IrisFaceUniforms.clearCache();
 	}
 
 	public static String patch(Path path, String source) {
@@ -781,16 +787,43 @@ public final class CubeShaderPatch {
 		}
 		for (String program : POINT_UP_PROGRAMS) {
 			if (name.endsWith("/program/" + program + ".glsl")) {
-				String dhDefine = program.startsWith("dh_") ? "#define CUBISM_DH\n" : "";
-				return "#define CUBISM_POINT_UP\n" + dhDefine + source.replace(UP, "upVec = cubismPointUp();");
+				String defines = program.startsWith("dh_") ? "#define CUBISM_POINT_UP\n#define CUBISM_DH\n" : "#define CUBISM_POINT_UP\n";
+				return prependDefines(replaceUp(source, "cubismPointUp()"), defines);
 			}
 		}
 		for (String program : CAMERA_UP_PROGRAMS) {
 			if (name.endsWith("/program/" + program + ".glsl")) {
-				return "#define CUBISM_CAMERA_UP\n" + source.replace(UP, "upVec = CUBISM_UP_VEC;");
+				return prependDefines(replaceUp(source, "CUBISM_UP_VEC"), "#define CUBISM_CAMERA_UP\n");
 			}
 		}
 		return source;
+	}
+
+	private static final Pattern UP_LINE = Pattern.compile("(?m)^([ \\t]*)(vec3\\s+)?" + Pattern.quote(UP));
+
+	private static String replaceUp(String source, String expr) {
+		Matcher m = UP_LINE.matcher(source);
+		StringBuilder sb = new StringBuilder();
+		while (m.find()) {
+			String indent = m.group(1);
+			String type = m.group(2) != null ? "vec3 " : "";
+			String rep = "#ifdef CUBISM\n" + indent + type + "upVec = " + expr + ";\n#else\n" + indent + type + UP + "\n#endif";
+			m.appendReplacement(sb, Matcher.quoteReplacement(rep));
+		}
+		m.appendTail(sb);
+		return sb.toString();
+	}
+
+	/** Inserts {@code defines} after a leading {@code #version} directive if present, else at the start. */
+	private static String prependDefines(String source, String defines) {
+		int version = source.indexOf("#version");
+		if (version >= 0 && source.substring(0, version).isBlank()) {
+			int newline = source.indexOf('\n', version);
+			if (newline >= 0) {
+				return source.substring(0, newline + 1) + defines + source.substring(newline + 1);
+			}
+		}
+		return defines + source;
 	}
 
 	private static String patchMainClouds(String source) {
@@ -1081,7 +1114,8 @@ public final class CubeShaderPatch {
 			return new Matrix4f(CapturedRenderingState.INSTANCE.getGbufferModelView()).transformDirection(light);
 		});
 		// IrisFaceUniforms writes the turn of a folded face while it draws, and puts the identity back.
-		uniforms.uniformMatrix(UniformUpdateFrequency.PER_FRAME, "cubism_faceTurnMat4", Matrix4f::new);
+		Matrix4f identity = new Matrix4f();
+		uniforms.uniformMatrix(UniformUpdateFrequency.PER_FRAME, "cubism_faceTurnMat4", () -> identity);
 		uniforms.uniformMatrix(UniformUpdateFrequency.PER_FRAME, "cubism_crossTurnMat4", () -> new Matrix4f(FrameCrossing.backTurn()));
 		uniforms.uniform3f(UniformUpdateFrequency.PER_FRAME, "cubism_daySkyColor", () -> new Vector3f(CubeSky.daySky()));
 		// The turn of each face into the frame of the camera face, for the program of Voxy, which takes no arrays and no 3 by 3 matrices.
@@ -1090,10 +1124,10 @@ public final class CubeShaderPatch {
 			uniforms.uniformMatrix(UniformUpdateFrequency.PER_FRAME, "cubism_voxyTurn" + f, () -> {
 				SeamLayout layout = SeamClient.layout;
 				if (layout == null) {
-					return new Matrix4f();
+					return identity;
 				}
-				// The face of the camera as this frame sees it. Sodium switches its camera face later in the frame.
-				int[] m = layout.motion(f, SeamFaces.faceOfCamera(Minecraft.getInstance().gameRenderer.getMainCamera()));
+				int camFace = layout.regionOfX(net.minecraft.util.Mth.floor(Minecraft.getInstance().gameRenderer.getMainCamera().getPosition().x));
+				int[] m = layout.motion(f, camFace);
 				return new Matrix4f(m[0], m[3], m[6], 0, m[1], m[4], m[7], 0, m[2], m[5], m[8], 0, m[9], m[10], m[11], 1);
 			});
 		}

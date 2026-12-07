@@ -34,6 +34,16 @@ public final class FaceLightmaps {
 		return ready;
 	}
 
+	public static void close() {
+		ready = false;
+		for (int f = 0; f < FACES; f++) {
+			if (MAPS[f] != null) {
+				MAPS[f].close();
+				MAPS[f] = null;
+			}
+		}
+	}
+
 	/** Updates the 6 per-face lightmaps right after the camera lightmap updates. */
 	public static void update(Minecraft mc, GameRenderer renderer, ClientLevel level, float partialTicks, float blockLightRedFlicker) {
 		SeamLayout layout = SeamClient.layout;

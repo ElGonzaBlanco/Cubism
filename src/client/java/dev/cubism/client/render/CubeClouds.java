@@ -60,7 +60,13 @@ public final class CubeClouds {
 			return false;
 		}
 		double height = Math.round((bottomY - layout.centerY - CENTER) / 1.5) * 1.5;
+		if (height < 1.5) {
+			return false;
+		}
 		int loopCells = (int) Math.round(8.0 * height / CELL);
+		if (loopCells <= 0) {
+			return false;
+		}
 		int rows = 2 * Mth.ceil(3.0 * height / CELL) + 2;
 		boolean[][] cells = pattern;
 		if (cells == null || cells.length != rows || cells[0].length != loopCells) {

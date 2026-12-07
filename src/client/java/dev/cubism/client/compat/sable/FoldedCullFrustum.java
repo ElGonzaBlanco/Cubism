@@ -4,7 +4,9 @@ import foundry.veil.api.client.render.CullFrustum;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.world.phys.AABB;
 import org.joml.Matrix4fc;
+import org.joml.Vector3d;
 import org.joml.Vector3dc;
+import org.joml.Vector3f;
 import org.joml.Vector3fc;
 import org.joml.Vector4fc;
 
@@ -14,10 +16,25 @@ import org.joml.Vector4fc;
 public final class FoldedCullFrustum implements CullFrustum {
 	private final CullFrustum real;
 	private final int[] m;
+	private final Vector3d foldedPos;
+	private final Vector3f foldedView;
 
 	public FoldedCullFrustum(CullFrustum real, int[] motion) {
 		this.real = real;
 		this.m = motion;
+		Vector3dc p = real.getPosition();
+		double dx = p.x() - motion[9], dy = p.y() - motion[10], dz = p.z() - motion[11];
+		this.foldedPos = new Vector3d(
+			motion[0] * dx + motion[3] * dy + motion[6] * dz,
+			motion[1] * dx + motion[4] * dy + motion[7] * dz,
+			motion[2] * dx + motion[5] * dy + motion[8] * dz
+		);
+		Vector3fc v = real.getViewVector();
+		this.foldedView = new Vector3f(
+			motion[0] * v.x() + motion[3] * v.y() + motion[6] * v.z(),
+			motion[1] * v.x() + motion[4] * v.y() + motion[7] * v.z(),
+			motion[2] * v.x() + motion[5] * v.y() + motion[8] * v.z()
+		);
 	}
 
 	private double mx(double x, double y, double z) {
@@ -81,12 +98,12 @@ public final class FoldedCullFrustum implements CullFrustum {
 
 	@Override
 	public Vector3fc getViewVector() {
-		return this.real.getViewVector();
+		return this.foldedView;
 	}
 
 	@Override
 	public Vector3dc getPosition() {
-		return this.real.getPosition();
+		return this.foldedPos;
 	}
 
 	@Override

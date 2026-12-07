@@ -16,7 +16,9 @@ const float EDGE = 32.0;
 
 void main() {
     float inner = ColorModulator.x - EDGE;
-    vec3 normal = normalize(cubePosition - clamp(cubePosition, -inner, inner));
+    vec3 excess = cubePosition - clamp(cubePosition, -inner, inner);
+    float excessLen = length(excess);
+    vec3 normal = excessLen > 0.0 ? excess / excessLen : normalize(cubePosition + vec3(0.0, 1e-4, 0.0));
     // The day and night of the planet follow the smooth normal. The normal of the face under the pixel, from the
     // slope of the position on the screen, shades the walls and tops of the columns against the sun. Culling leaves
     // only faces toward the camera, so the normal is turned toward it.

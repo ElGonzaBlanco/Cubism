@@ -80,8 +80,8 @@ public final class SeamRenderer {
 	private static final ObjectArrayList<SectionRenderDispatcher.RenderSection> savedVisible = new ObjectArrayList<>();
 	private static final List<SeamSection> touchedSections = new ArrayList<>();
 	@SuppressWarnings("unchecked")
-	private static final List<SeamSection>[] faceVisible = new List[SeamLayout.FACES.length];
-	private static final @Nullable FaceTransform[] faceTransforms = new FaceTransform[SeamLayout.FACES.length];
+	private static final List<SeamSection>[] faceVisible = new List[SeamLayout.SPACE + 1];
+	private static final @Nullable FaceTransform[] faceTransforms = new FaceTransform[SeamLayout.SPACE + 1];
 	private static final Long2ByteOpenHashMap chunkMissingCache = new Long2ByteOpenHashMap();
 	private static @Nullable SectionRenderDispatcher dispatcher;
 
@@ -531,7 +531,7 @@ public final class SeamRenderer {
 		}
 		touchedSections.clear();
 		try {
-			for (int face = 0; face < SeamLayout.FACES.length; face++) {
+			for (int face = 0; face < faceVisible.length; face++) {
 				FaceTransform transform = faceTransforms[face];
 				if (transform == null) {
 					continue;
@@ -579,11 +579,11 @@ public final class SeamRenderer {
 	) {
 		chunkMissingCache.clear();
 		double viewDistance = Minecraft.getInstance().options.getEffectiveRenderDistance() * 16.0;
-		for (int face = 0; face < SeamLayout.FACES.length; face++) {
+		for (int face = 0; face < faceVisible.length; face++) {
 			faceVisible[face].clear();
 			int[] shown = layout.motion(face, cameraFace);
 			if (shown[4] == -1 && !SeamClient.seesOpposite(layout, cameraPos, viewDistance)
-				|| SeamClient.faceHidden(layout, cameraPos, face)) {
+				|| (face < SeamLayout.FACES.length && SeamClient.faceHidden(layout, cameraPos, face))) {
 				faceTransforms[face] = null;
 			} else {
 				faceTransforms[face] = FaceTransform.of(layout, cameraFace, face, cameraBlock, cameraPos);
@@ -605,6 +605,9 @@ public final class SeamRenderer {
 				continue;
 			}
 			int face = layout.regionOfX(section.storageOrigin.getX());
+			if (face < 0 || face >= faceTransforms.length) {
+				continue;
+			}
 			FaceTransform transform = faceTransforms[face];
 			if (transform == null) {
 				continue;
@@ -715,8 +718,8 @@ public final class SeamRenderer {
 		}
 		Vec3 originalCamPos = camera.position;
 		try {
-			for (int face = 0; face < SeamLayout.FACES.length; face++) {
-				if (face == cameraFace || SeamClient.faceHidden(layout, cameraPos, face)) {
+			for (int face = 0; face < faceVisible.length; face++) {
+				if (face == cameraFace || (face < SeamLayout.FACES.length && SeamClient.faceHidden(layout, cameraPos, face))) {
 					continue;
 				}
 				int[] toCamera = layout.motion(face, cameraFace);

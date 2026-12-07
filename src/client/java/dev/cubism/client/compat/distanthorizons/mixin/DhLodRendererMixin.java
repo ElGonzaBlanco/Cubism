@@ -4,8 +4,10 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.seibel.distanthorizons.api.enums.rendering.EDhApiTerrainRenderPass;
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.IDhApiTerrainRenderer;
+import com.seibel.distanthorizons.core.level.ClientLevelModule;
 import com.seibel.distanthorizons.core.level.ClientLevelModule.ClientRenderState;
 import com.seibel.distanthorizons.core.level.DhClientLevel;
+import com.seibel.distanthorizons.core.level.DhClientServerLevel;
 import com.seibel.distanthorizons.core.render.RenderBufferHandler;
 import com.seibel.distanthorizons.core.render.RenderParam;
 import com.seibel.distanthorizons.core.render.renderer.LodRenderer;
@@ -26,9 +28,15 @@ public abstract class DhLodRendererMixin {
 		at = @At("HEAD")
 	)
 	private void cubism$syncPrimaryBeforeRender(RenderParam param, IProfilerWrapper profiler, boolean deferred, CallbackInfo ci) {
+		ClientLevelModule clientside = null;
 		if (param.dhClientLevel instanceof DhClientLevel dhLevel) {
-			DhFaces.syncPrimaryState(dhLevel, dhLevel.clientside.fullDataSourceProvider, dhLevel.clientside.ClientRenderStateRef, false);
-			ClientRenderState active = dhLevel.clientside.ClientRenderStateRef.get();
+			clientside = dhLevel.clientside;
+		} else if (param.dhClientLevel instanceof DhClientServerLevel dhLevel) {
+			clientside = dhLevel.clientside;
+		}
+		if (clientside != null) {
+			DhFaces.syncPrimaryState(param.dhClientLevel, clientside.fullDataSourceProvider, clientside.ClientRenderStateRef, false);
+			ClientRenderState active = clientside.ClientRenderStateRef.get();
 			if (active != null) {
 				param.renderBufferHandler = active.renderBufferHandler;
 			}

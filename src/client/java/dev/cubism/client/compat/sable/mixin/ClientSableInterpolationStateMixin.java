@@ -1,19 +1,14 @@
 package dev.cubism.client.compat.sable.mixin;
 
 import dev.cubism.client.SeamClient;
+import dev.cubism.client.compat.sable.SableClientRender;
 import dev.cubism.cube.SeamLayout;
-import dev.cubism.seam.SeamInteraction;
-import dev.ryanhcode.sable.companion.math.Pose3d;
 import dev.ryanhcode.sable.companion.math.Pose3dc;
 import dev.ryanhcode.sable.network.client.ClientSableInterpolationState;
 import dev.ryanhcode.sable.network.client.SubLevelSnapshotInterpolator;
 import dev.ryanhcode.sable.network.packets.PacketReceiveMode;
 import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import net.minecraft.util.Mth;
-import net.minecraft.world.phys.Vec3;
-import org.joml.Matrix3d;
-import org.joml.Quaterniond;
-import org.joml.Vector3d;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -34,35 +29,23 @@ public abstract class ClientSableInterpolationStateMixin {
 			return;
 		}
 		SubLevelSnapshotInterpolator interpolator = subLevel.getInterpolator();
-		if (interpolator.buffer.isEmpty()) {
-			return;
-		}
-		Pose3dc prev = interpolator.buffer.get(interpolator.buffer.size() - 1).pose();
+		Pose3dc prev = interpolator.buffer.isEmpty()
+			? subLevel.logicalPose()
+			: interpolator.buffer.get(interpolator.buffer.size() - 1).pose();
 		int fromFace = layout.regionAt(Mth.floor(prev.position().x()), Mth.floor(prev.position().z()));
+		if (fromFace < 0) {
+			fromFace = layout.regionOfX(Mth.floor(prev.position().x()));
+		}
 		int toFace = layout.regionAt(Mth.floor(pose.position().x()), Mth.floor(pose.position().z()));
-		if (fromFace < 0 || fromFace >= SeamLayout.FACES.length || toFace < 0 || toFace >= SeamLayout.FACES.length || fromFace == toFace) {
+		if (toFace < 0) {
+			toFace = layout.regionOfX(Mth.floor(pose.position().x()));
+		}
+		if (fromFace < 0 || fromFace > SeamLayout.SPACE || toFace < 0 || toFace > SeamLayout.SPACE || fromFace == toFace) {
 			return;
 		}
-		int[] m = layout.motion(fromFace, toFace);
-		Quaterniond rot = new Matrix3d(
-			m[0], m[3], m[6],
-			m[1], m[4], m[7],
-			m[2], m[5], m[8]
-		).getNormalizedRotation(new Quaterniond());
-		for (int i = 0; i < interpolator.buffer.size(); i++) {
-			SubLevelSnapshotInterpolator.Snapshot snap = interpolator.buffer.get(i);
-			Pose3dc old = snap.pose();
-			Vec3 moved = SeamInteraction.move(m, new Vec3(old.position().x(), old.position().y(), old.position().z()));
-			Pose3d folded = new Pose3d(old);
-			folded.position().set(moved.x, moved.y, moved.z);
-			folded.orientation().set(new Quaterniond(rot).mul(old.orientation()).normalize());
-			interpolator.buffer.set(i, new SubLevelSnapshotInterpolator.Snapshot(snap.gameTick(), folded));
+		if (fromFace < SeamLayout.FACES.length && toFace < SeamLayout.FACES.length && !layout.sharesSeam(fromFace, toFace)) {
+			return;
 		}
-		Pose3d logical = subLevel.logicalPose();
-		Vec3 movedLog = SeamInteraction.move(m, new Vec3(logical.position().x(), logical.position().y(), logical.position().z()));
-		logical.position().set(movedLog.x, movedLog.y, movedLog.z);
-		logical.orientation().set(new Quaterniond(rot).mul(logical.orientation()).normalize());
-		subLevel.updateLastPose();
-		subLevel.forceUpdateBounds();
+		SableClientRender.foldSubLevel(subLevel, layout, fromFace, toFace);
 	}
 }
