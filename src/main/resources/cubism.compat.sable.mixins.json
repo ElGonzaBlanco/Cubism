@@ -9,6 +9,7 @@
 		"DimensionPhysicsDataMixin",
 		"LevelAcceleratorMixin",
 		"PhysicsChunkTicketManagerMixin",
+		"PlayerChunkSenderMixin",
 		"RapierPhysicsPipelineMixin",
 		"SablePlayerEdgeMixin",
 		"SablePlayerListMixin",

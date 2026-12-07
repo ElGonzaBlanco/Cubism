@@ -261,6 +261,15 @@ public abstract class LevelRendererMixin {
 			CubeSky.reset();
 			return;
 		}
+		if (dev.cubism.space.PlanetRegistry.isSpace(this.level)) {
+			double ticks = this.level.getDayTime() + (this.level.tickRateManager().runsNormally() ? partialTicks : 0.0F);
+			SeamLayout overworld = SeamLayout.ofClient(net.minecraft.world.level.Level.OVERWORLD);
+			cubism$celestial = overworld != null ? CubeTime.celestial(overworld, SeamLayout.SPACE, ticks) : new Matrix3f();
+			CubeSky.setCelestial(cubism$celestial);
+			CubeSky.extractInterplanetary(camera.getPosition());
+			cubism$rainBrightness = 1.0F;
+			return;
+		}
 		SeamLayout layout = SeamLayout.of(this.level);
 		if (layout == null) {
 			CubeSky.reset();

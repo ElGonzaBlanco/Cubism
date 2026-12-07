@@ -48,8 +48,7 @@ public final class SeamLayout {
 	private static final double STRIP_LEAVE_MARGIN = 8.0;
 	private static final double STRIP_RETURN_MARGIN = 16.0;
 
-	private static volatile @Nullable SeamLayout clientOverworld;
-	private static volatile @Nullable SeamLayout clientNether;
+	private static final Map<ResourceKey<Level>, SeamLayout> CLIENT_LEVELS = new ConcurrentHashMap<>();
 	/** The cube levels of the running server. Filled as each level is made, emptied when the server stops. */
 	private static final Map<ResourceKey<Level>, SeamLayout> SERVER_LEVELS = new ConcurrentHashMap<>();
 	private static final ThreadLocal<Scope> SCOPE = new ThreadLocal<>();
@@ -250,10 +249,31 @@ public final class SeamLayout {
 		SERVER_LEVELS.clear();
 	}
 
+	public static Map<ResourceKey<Level>, SeamLayout> serverLevels() {
+		return java.util.Collections.unmodifiableMap(SERVER_LEVELS);
+	}
+
 	/** The layouts that the server sent to this client, or null. The client sets them on join and clears them on leave. */
 	public static void setClient(@Nullable SeamLayout overworld, @Nullable SeamLayout nether) {
-		clientOverworld = overworld;
-		clientNether = nether;
+		CLIENT_LEVELS.clear();
+		if (overworld != null) {
+			CLIENT_LEVELS.put(Level.OVERWORLD, overworld);
+		}
+		if (nether != null) {
+			CLIENT_LEVELS.put(Level.NETHER, nether);
+		}
+	}
+
+	public static void registerClient(ResourceKey<Level> dimension, @Nullable SeamLayout layout) {
+		if (layout == null) {
+			CLIENT_LEVELS.remove(dimension);
+		} else {
+			CLIENT_LEVELS.put(dimension, layout);
+		}
+	}
+
+	public static @Nullable SeamLayout ofClient(ResourceKey<Level> dimension) {
+		return CLIENT_LEVELS.get(dimension);
 	}
 
 	/** The layout of a server or client level, or null when the level has no seams. */
@@ -264,7 +284,7 @@ public final class SeamLayout {
 		if (!level.isClientSide()) {
 			return null;
 		}
-		return level.dimension() == Level.OVERWORLD ? clientOverworld : level.dimension() == Level.NETHER ? clientNether : null;
+		return CLIENT_LEVELS.get(level.dimension());
 	}
 
 	/** Row-major 3x3 matrix of the rotation that turns the UP face onto {@code face}. */
@@ -287,9 +307,9 @@ public final class SeamLayout {
 		return faceIndex == SPACE ? SPACE_X : faceIndex * this.spacing;
 	}
 
-	/** True when this cube has a space region: the overworld. The Nether has a roof. */
+	/** True when this cube has a space region (all cube planets keep their own local SPACE orbital buffer). */
 	public boolean hasSpace() {
-		return !this.nether;
+		return true;
 	}
 
 	public boolean inSpace(int storageX, int storageZ) {

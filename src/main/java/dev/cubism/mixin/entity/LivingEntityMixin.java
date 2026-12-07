@@ -77,7 +77,8 @@ public abstract class LivingEntityMixin extends Entity {
 			return;
 		}
 		SeamLayout layout = SeamLayout.of(this.level());
-		if (GravityLock.fallsOn(this)
+		if (dev.cubism.space.PlanetRegistry.isSpace(this.level())
+			|| GravityLock.fallsOn(this)
 			|| layout != null && layout.hasSpace() && layout.regionOfX(Mth.floor(this.getX())) == SeamLayout.SPACE) {
 			cir.setReturnValue(false);
 		}
@@ -99,6 +100,15 @@ public abstract class LivingEntityMixin extends Entity {
 	 */
 	@Inject(method = "travel", at = @At("TAIL"))
 	private void cubism$edgeGravity(Vec3 input, CallbackInfo ci) {
+		if (dev.cubism.space.PlanetRegistry.isSpace(this.level())) {
+			if (!this.isNoGravity() && !((LivingEntity) (Object) this).hasEffect(MobEffects.LEVITATION) && !((Object) this instanceof Player player && player.getAbilities().flying)) {
+				this.setDeltaMovement(this.getDeltaMovement().add(0.0, this.getGravity() * 0.98, 0.0));
+			}
+			if ((Object) this instanceof Player swimmer && !swimmer.getAbilities().flying && this.jumping != swimmer.isShiftKeyDown()) {
+				this.setDeltaMovement(this.getDeltaMovement().add(0.0, this.jumping ? SPACE_SWIM_RISE : -SPACE_SWIM_RISE, 0.0));
+			}
+			return;
+		}
 		SeamLayout layout = SeamLayout.of(this.level());
 		if (layout == null) {
 			return;

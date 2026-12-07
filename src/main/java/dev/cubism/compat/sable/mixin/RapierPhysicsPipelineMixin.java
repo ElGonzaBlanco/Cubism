@@ -20,6 +20,6 @@ public abstract class RapierPhysicsPipelineMixin {
 		PhysicsPipelineBody a, PhysicsPipelineBody b, PhysicsConstraintConfiguration<T> config,
 		CallbackInfoReturnable<T> cir
 	) {
-		SeamSubLevels.recordConstraint((PhysicsPipeline) this, a, b, cir.getReturnValue());
+		SeamSubLevels.recordConstraint((PhysicsPipeline) this, a, b, config, cir.getReturnValue());
 	}
 }

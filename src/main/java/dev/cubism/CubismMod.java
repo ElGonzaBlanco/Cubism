@@ -37,12 +37,20 @@ import java.util.Comparator;
 @Mod(CubismMod.MOD_ID)
 public class CubismMod {
 	public static final String MOD_ID = "cubism";
+	public static final boolean SABLE = net.neoforged.fml.ModList.get().isLoaded("sable");
 	private static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
 	public static final ResourceKey<WorldPreset> CUBE_PRESET = ResourceKey.create(
 		Registries.WORLD_PRESET,
 		ResourceLocation.fromNamespaceAndPath(MOD_ID, "cube")
 	);
+
+	public static final ResourceKey<net.minecraft.world.level.Level> SPACE_DIMENSION = ResourceKey.create(
+		Registries.DIMENSION,
+		ResourceLocation.fromNamespaceAndPath(MOD_ID, "space")
+	);
+
+	public static final ResourceLocation SPACE_EFFECTS = ResourceLocation.fromNamespaceAndPath(MOD_ID, "space");
 
 	public static final ResourceKey<DimensionType> CUBE_OVERWORLD_TYPE = ResourceKey.create(
 		Registries.DIMENSION_TYPE,
@@ -108,9 +116,21 @@ public class CubismMod {
 		NeoForge.EVENT_BUS.addListener((LevelTickEvent.Post event) -> {
 			if (event.getLevel() instanceof ServerLevel level) {
 				SeamCrossing.tick(level);
+				dev.cubism.space.SpaceTransition.tick(level);
+				if (SABLE) {
+					dev.cubism.compat.sable.SeamSubLevels.tickPendingMounts(level);
+					dev.cubism.compat.sable.SpaceGhostSubLevelSync.tick(level);
+				}
 				if (level.getGameTime() % SeamTrackingView.REFRESH_TICKS == 0) {
 					SeamTrackingView.refreshTickets(level);
 				}
+			}
+		});
+		NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStoppedEvent event) -> {
+			dev.cubism.space.SpaceTransition.clear();
+			if (SABLE) {
+				dev.cubism.compat.sable.SeamSubLevels.clearPendingMounts();
+				dev.cubism.compat.sable.SpaceGhostSubLevelSync.clear();
 			}
 		});
 

@@ -72,6 +72,14 @@ public abstract class SableServerGamePacketMixin {
 		SableCommonLink.SavedSubLevelPose saved = SableCommonLink.foldContainingIntoPlayerFace(
 			this.player.level(), pos, this.player, true, true
 		);
+		if (saved == null && dev.cubism.space.PlanetRegistry.isSpace(this.player.level())
+			&& (!this.player.canInteractWithBlock(pos, 1.0) || !this.player.level().mayInteract(this.player, pos))) {
+			org.slf4j.LoggerFactory.getLogger("cubism").warn(
+				"Space block interaction rejected: pos={}, eye={}, vehicle={}, canInteract={}, mayInteract={}",
+				pos, this.player.getEyePosition(), this.player.getVehicle(),
+				this.player.canInteractWithBlock(pos, 1.0), this.player.level().mayInteract(this.player, pos)
+			);
+		}
 		try {
 			call.run();
 		} finally {

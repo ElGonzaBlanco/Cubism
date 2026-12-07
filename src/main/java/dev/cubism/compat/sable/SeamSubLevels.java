@@ -6,8 +6,11 @@ import dev.cubism.gravity.GravityEntityAccess;
 import dev.cubism.network.CubeNetworking;
 import dev.cubism.seam.SeamCrossing;
 import dev.cubism.seam.SeamInteraction;
+import dev.cubism.space.PlanetRegistry;
+import dev.cubism.space.SpaceTransition;
 import dev.ryanhcode.sable.api.physics.PhysicsPipeline;
 import dev.ryanhcode.sable.api.physics.PhysicsPipelineBody;
+import dev.ryanhcode.sable.api.physics.constraint.PhysicsConstraintConfiguration;
 import dev.ryanhcode.sable.api.physics.constraint.PhysicsConstraintHandle;
 import dev.ryanhcode.sable.api.physics.mass.MassData;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
@@ -17,8 +20,13 @@ import dev.ryanhcode.sable.mixinterface.entity.entities_stick_sublevels.EntitySt
 import dev.ryanhcode.sable.mixinterface.entity.entity_sublevel_collision.EntityMovementExtension;
 import net.minecraft.core.BlockPos;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
+import dev.ryanhcode.sable.sublevel.storage.serialization.SubLevelData;
+import dev.ryanhcode.sable.sublevel.storage.serialization.SubLevelSerializer;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
+import dev.ryanhcode.sable.util.SableNBTUtils;
 import dev.ryanhcode.sable.sublevel.system.ticket.PhysicsChunkTicketManager;
+import net.minecraft.network.protocol.game.ClientboundSetPassengersPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
@@ -32,6 +40,8 @@ import org.joml.Quaterniond;
 import org.joml.Vector3d;
 import org.joml.Vector3dc;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -42,22 +52,27 @@ import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
+import java.util.UUID;
 import java.util.WeakHashMap;
 
 /**
  * Crosses Sable sublevels across cube face seams with the same rigid motion as Cubism's entity crossing.
  */
 public final class SeamSubLevels {
+	private static final Logger LOGGER = LoggerFactory.getLogger("cubism");
 	private static final double PREWARM_LEAD = 48.0;
-	private record ConstraintEdge(ServerSubLevel a, ServerSubLevel b, PhysicsConstraintHandle handle) {}
+	private record ConstraintEdge(
+		ServerSubLevel a, ServerSubLevel b, PhysicsConstraintConfiguration<?> config, PhysicsConstraintHandle handle
+	) {}
 	private static final Map<PhysicsPipeline, List<ConstraintEdge>> CONSTRAINTS = Collections.synchronizedMap(new WeakHashMap<>());
 
 	public static void recordConstraint(
-		PhysicsPipeline pipeline, PhysicsPipelineBody a, PhysicsPipelineBody b, @Nullable PhysicsConstraintHandle handle
+		PhysicsPipeline pipeline, PhysicsPipelineBody a, PhysicsPipelineBody b,
+		PhysicsConstraintConfiguration<?> config, @Nullable PhysicsConstraintHandle handle
 	) {
 		if (handle != null && a instanceof ServerSubLevel sa && b instanceof ServerSubLevel sb && sa != sb) {
 			synchronized (CONSTRAINTS) {
-				CONSTRAINTS.computeIfAbsent(pipeline, ignored -> new ArrayList<>()).add(new ConstraintEdge(sa, sb, handle));
+				CONSTRAINTS.computeIfAbsent(pipeline, ignored -> new ArrayList<>()).add(new ConstraintEdge(sa, sb, config, handle));
 			}
 		}
 	}
@@ -148,23 +163,45 @@ public final class SeamSubLevels {
 		ServerLevel level, ServerSubLevelContainer container, SubLevelPhysicsSystem physicsSystem,
 		PhysicsPipeline pipeline, PhysicsChunkTicketManager ticketManager
 	) {
+		if (PlanetRegistry.isSpace(level)) {
+			long now = level.getGameTime();
+			for (List<ServerSubLevel> group : connectedComponents(pipeline, container.getAllSubLevels())) {
+				if (isGroupOnCooldown(group, now)) {
+					continue;
+				}
+				Vec3 anchorPos = groupAnchor(group);
+				PlanetRegistry.PlanetEntry closest = PlanetRegistry.closest(anchorPos.x, anchorPos.y, anchorPos.z, false);
+				if (closest != null && anchorPos.distanceTo(closest.center()) <= closest.entryRadius()) {
+					ServerLevel dst = level.getServer().getLevel(closest.dimension());
+					SeamLayout dstLayout = dst == null ? null : SeamLayout.of(dst);
+					if (dst != null && dstLayout != null) {
+						transferAssemblyToDimension(level, container, pipeline, dst, group, closest.center(), SpaceTransition.localSpaceOrigin(dstLayout));
+					}
+				}
+			}
+			return;
+		}
 		SeamLayout layout = SeamLayout.of(level);
 		if (layout == null) {
 			return;
 		}
-		boolean crossedIntoFace = false;
+		long now = level.getGameTime();
 		for (List<ServerSubLevel> group : connectedComponents(pipeline, container.getAllSubLevels())) {
-			double sumX = 0.0, sumY = 0.0, sumZ = 0.0;
-			for (ServerSubLevel sub : group) {
-				Vector3dc p = sub.logicalPose().position();
-				sumX += p.x();
-				sumY += p.y();
-				sumZ += p.z();
-			}
-			Vec3 anchorPos = new Vec3(sumX / group.size(), sumY / group.size(), sumZ / group.size());
+			Vec3 anchorPos = groupAnchor(group);
 			int region = SeamInteraction.regionFace(layout, anchorPos.x, anchorPos.z);
 			if (region < 0) {
 				continue;
+			}
+			if (region == SeamLayout.SPACE && !isGroupOnCooldown(group, now)) {
+				PlanetRegistry.PlanetEntry planet = PlanetRegistry.byDimension(level.dimension(), false);
+				ServerLevel spaceLevel = level.getServer().getLevel(CubismMod.SPACE_DIMENSION);
+				if (planet != null && spaceLevel != null) {
+					Vec3 offset = layout.cubeOffset(SeamLayout.SPACE, anchorPos.x, anchorPos.y, anchorPos.z);
+					if (offset.length() >= planet.exitRadius()) {
+						transferAssemblyToDimension(level, container, pipeline, spaceLevel, group, SpaceTransition.localSpaceOrigin(layout), planet.center());
+						continue;
+					}
+				}
 			}
 			prewarmTargetFace(level, layout, group.getFirst(), region, anchorPos);
 			int target = layout.spaceHandoff(region, anchorPos.x, anchorPos.y, anchorPos.z, -1, 0.0);
@@ -300,6 +337,294 @@ public final class SeamSubLevels {
 		}
 	}
 
+	private static Vec3 groupAnchor(List<ServerSubLevel> group) {
+		double sumX = 0.0, sumY = 0.0, sumZ = 0.0;
+		for (ServerSubLevel sub : group) {
+			Vector3dc p = sub.logicalPose().position();
+			sumX += p.x();
+			sumY += p.y();
+			sumZ += p.z();
+		}
+		return new Vec3(sumX / group.size(), sumY / group.size(), sumZ / group.size());
+	}
+
+	private static boolean isGroupOnCooldown(List<ServerSubLevel> group, long gameTime) {
+		for (ServerSubLevel sub : group) {
+			if (SpaceTransition.isOnCooldown(sub.getUniqueId(), gameTime)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private record SubLevelSnapshot(
+		ServerSubLevel oldSub, SubLevelData data, Pose3d pose, Vector3d linVel, Vector3d angVel
+	) {}
+
+	private record ConstraintSnapshot(ServerSubLevel a, ServerSubLevel b, PhysicsConstraintConfiguration<?> config) {}
+
+	private record SeatedCrew(ServerPlayer player, Entity rootVehicle, Vec3 playerOffset, Vec3 vehicleDstPos, Vec3 velocity) {}
+
+	private record StandingCrew(Entity entity, Vec3 dstPos, Vec3 velocity) {}
+
+	private record PendingMount(ServerLevel level, UUID playerId, UUID rootId, int ticksLeft) {}
+
+	private static final List<PendingMount> PENDING_MOUNTS = new ArrayList<>();
+
+	public static void clearPendingMounts() {
+		PENDING_MOUNTS.clear();
+	}
+
+	/** Completes deferred player-to-seat mounts once ChunkMap has synced the destination sublevel and seat entity. */
+	public static void tickPendingMounts(ServerLevel level) {
+		if (PENDING_MOUNTS.isEmpty()) {
+			return;
+		}
+		for (int i = PENDING_MOUNTS.size() - 1; i >= 0; i--) {
+			PendingMount pm = PENDING_MOUNTS.get(i);
+			if (pm.level != level) {
+				continue;
+			}
+			ServerPlayer sp = level.getServer().getPlayerList().getPlayer(pm.playerId);
+			Entity root = level.getEntity(pm.rootId);
+			if (sp == null || sp.isRemoved() || sp.serverLevel() != level || root == null || root.isRemoved()) {
+				PENDING_MOUNTS.remove(i);
+				continue;
+			}
+			sp.fallDistance = 0.0F;
+			if (pm.ticksLeft > 0) {
+				PENDING_MOUNTS.set(i, new PendingMount(level, pm.playerId, pm.rootId, pm.ticksLeft - 1));
+				continue;
+			}
+			if (sp.getVehicle() != root) {
+				sp.startRiding(root, true);
+			}
+			sp.connection.send(new ClientboundSetPassengersPacket(root));
+			PENDING_MOUNTS.remove(i);
+		}
+	}
+
+	/**
+	 * Atomically transfers a constraint-connected {@link ServerSubLevel} assembly and all seated/standing crew
+	 * between a Planet's local {@code SPACE} and {@code cubism:space}.
+	 */
+	public static void transferAssemblyToDimension(
+		ServerLevel srcLevel, ServerSubLevelContainer srcContainer, PhysicsPipeline srcPipeline,
+		ServerLevel dstLevel, List<ServerSubLevel> group, Vec3 srcOrigin, Vec3 dstOrigin
+	) {
+		long now = srcLevel.getGameTime();
+		long dstNow = dstLevel.getGameTime();
+		Set<ServerSubLevel> groupSet = Collections.newSetFromMap(new IdentityHashMap<>());
+		groupSet.addAll(group);
+
+		List<AABB> preBoxes = new ArrayList<>(group.size());
+		for (ServerSubLevel sub : group) {
+			BoundingBox3dc bb = sub.boundingBox();
+			preBoxes.add(new AABB(bb.minX(), bb.minY(), bb.minZ(), bb.maxX(), bb.maxY(), bb.maxZ()).inflate(2.0));
+		}
+
+		List<StandingCrew> standing = new ArrayList<>();
+		List<SeatedCrew> seated = new ArrayList<>();
+		Set<Entity> captured = Collections.newSetFromMap(new IdentityHashMap<>());
+		for (Entity entity : srcLevel.getAllEntities()) {
+			if (entity.isRemoved() || captured.contains(entity)) {
+				continue;
+			}
+			if (entity.isPassenger()) {
+				if (entity instanceof ServerPlayer sp) {
+					Entity root = sp.getRootVehicle();
+					boolean onSub = false;
+					for (int idx = 0; idx < group.size(); idx++) {
+						ServerSubLevel sub = group.get(idx);
+						if (SableCommonLink.isInSubLevelPlot(srcLevel, root.blockPosition(), sub)
+							|| (root instanceof EntityMovementExtension ext && ext.sable$getTrackingSubLevel() == sub)
+							|| (root instanceof EntityStickExtension stick && stick.sable$getPlotPosition() != null
+								&& SableCommonLink.isInSubLevelPlot(srcLevel, BlockPos.containing(stick.sable$getPlotPosition()), sub))
+							|| preBoxes.get(idx).intersects(root.getBoundingBox())) {
+							onSub = true;
+							break;
+						}
+					}
+					if (onSub) {
+						captured.add(sp);
+						// Plot entities (e.g. SeatEntity) live in Sable's ~20M plot grid, which is identical in dstLevel.
+						Vec3 vehicleDstPos = SableCommonLink.isPlotPos(srcLevel, root.blockPosition())
+							? root.position()
+							: dstOrigin.add(root.position().subtract(srcOrigin));
+						seated.add(new SeatedCrew(
+							sp, root,
+							sp.position().subtract(srcOrigin),
+							vehicleDstPos,
+							sp.getDeltaMovement()
+						));
+					}
+				}
+				continue;
+			}
+			boolean sticking = entity instanceof EntityMovementExtension ext && groupSet.contains(ext.sable$getTrackingSubLevel());
+			boolean insideBox = false;
+			if (!sticking) {
+				AABB ebb = entity.getBoundingBox();
+				for (AABB box : preBoxes) {
+					if (box.intersects(ebb)) {
+						insideBox = true;
+						break;
+					}
+				}
+			}
+			if (sticking || insideBox) {
+				captured.add(entity);
+				Vec3 dstPos = SableCommonLink.isPlotPos(srcLevel, entity.blockPosition())
+					? entity.position()
+					: dstOrigin.add(entity.position().subtract(srcOrigin));
+				standing.add(new StandingCrew(entity, dstPos, entity.getDeltaMovement()));
+			}
+		}
+
+		List<SubLevelSnapshot> snapshots = new ArrayList<>(group.size());
+		for (ServerSubLevel sub : group) {
+			Pose3d oldPose = sub.logicalPose();
+			Vec3 oldPos = new Vec3(oldPose.position().x(), oldPose.position().y(), oldPose.position().z());
+			Vec3 newPos = dstOrigin.add(oldPos.subtract(srcOrigin));
+			Pose3d newPose = new Pose3d(oldPose);
+			newPose.position().set(newPos.x, newPos.y, newPos.z);
+			Vector3d linVel = srcPipeline.getLinearVelocity(sub, new Vector3d());
+			Vector3d angVel = srcPipeline.getAngularVelocity(sub, new Vector3d());
+			SubLevelData raw = SubLevelSerializer.toData(sub, List.of());
+			net.minecraft.nbt.CompoundTag fullTag = raw.fullTag().copy();
+			fullTag.put("pose", SableNBTUtils.writePose3d(newPose));
+			fullTag.put("linear_velocity", SableNBTUtils.writeVector3d(linVel));
+			fullTag.put("angular_velocity", SableNBTUtils.writeVector3d(angVel));
+			SubLevelData movedData = new SubLevelData(raw.uuid(), raw.bounds(), newPose, raw.dependencies(), fullTag);
+			snapshots.add(new SubLevelSnapshot(sub, movedData, newPose, linVel, angVel));
+		}
+
+		List<ConstraintSnapshot> internalConstraints = new ArrayList<>();
+		synchronized (CONSTRAINTS) {
+			List<ConstraintEdge> edges = CONSTRAINTS.get(srcPipeline);
+			if (edges != null) {
+				for (ConstraintEdge e : edges) {
+					if (e.handle.isValid() && groupSet.contains(e.a) && groupSet.contains(e.b)) {
+						internalConstraints.add(new ConstraintSnapshot(e.a, e.b, e.config));
+					}
+				}
+			}
+		}
+
+		ServerSubLevelContainer dstContainer = ServerSubLevelContainer.getContainer(dstLevel);
+		PhysicsPipeline dstPipeline = dstContainer.physicsSystem().getPipeline();
+		LOGGER.info(
+			"Transferring {} sublevel(s) from {} to {} (srcOrigin={}, dstOrigin={})",
+			group.size(), srcLevel.dimension().location(), dstLevel.dimension().location(), srcOrigin, dstOrigin
+		);
+
+		// Clear any stale duplicate UUID in destination and verify target plot slots are free before loading.
+		for (SubLevelSnapshot snap : snapshots) {
+			dev.ryanhcode.sable.sublevel.SubLevel existing = dstContainer.getSubLevel(snap.data.uuid());
+			if (existing != null) {
+				dstContainer.removeSubLevel(existing, SubLevelRemovalReason.REMOVED);
+			}
+			net.minecraft.nbt.CompoundTag plotTag = snap.data.fullTag().getCompound("plot");
+			int plotX = plotTag.getInt("plot_x");
+			int plotZ = plotTag.getInt("plot_z");
+			dev.ryanhcode.sable.sublevel.SubLevel occupant = dstContainer.getSubLevel(plotX, plotZ);
+			if (occupant != null) {
+				LOGGER.error(
+					"Destination {} plot ({}, {}) is already occupied by {} while transferring {}; aborting transfer to preserve contraption",
+					dstLevel.dimension().location(), plotX, plotZ, occupant.getUniqueId(), snap.data.uuid()
+				);
+				SpaceTransition.markCooldown(snap.oldSub.getUniqueId(), now);
+				return;
+			}
+		}
+
+		Map<ServerSubLevel, ServerSubLevel> remapped = new IdentityHashMap<>();
+		List<ServerSubLevel> created = new ArrayList<>(snapshots.size());
+		for (SubLevelSnapshot snap : snapshots) {
+			ServerSubLevel newSub = SubLevelSerializer.fullyLoad(dstLevel, snap.data);
+			if (newSub != null) {
+				newSub.buildMassTracker();
+				newSub.updateMergedMassData(0.05F);
+			}
+			if (newSub == null || newSub.getSelfMassTracker() == null || newSub.getSelfMassTracker().isInvalid()
+				|| newSub.getPlot().getBoundingBox().volume() <= 0) {
+				LOGGER.error(
+					"Failed to load/validate sublevel {} in {} (newSub={}, massInvalid={}, volume={}); rolling back",
+					snap.data.uuid(), dstLevel.dimension().location(), newSub != null,
+					newSub != null && newSub.getSelfMassTracker() != null && newSub.getSelfMassTracker().isInvalid(),
+					newSub != null ? newSub.getPlot().getBoundingBox().volume() : -1
+				);
+				if (newSub != null) {
+					dstContainer.removeSubLevel(newSub, SubLevelRemovalReason.REMOVED);
+				}
+				for (ServerSubLevel rollback : created) {
+					dstContainer.removeSubLevel(rollback, SubLevelRemovalReason.REMOVED);
+				}
+				SpaceTransition.markCooldown(snap.oldSub.getUniqueId(), now);
+				return;
+			}
+			created.add(newSub);
+			newSub.logicalPose().position().set(snap.pose.position());
+			newSub.logicalPose().orientation().set(snap.pose.orientation());
+			dstPipeline.teleport(newSub, snap.pose.position(), snap.pose.orientation());
+			dstPipeline.resetVelocity(newSub);
+			dstPipeline.addLinearAndAngularVelocity(newSub, snap.linVel, snap.angVel);
+			newSub.latestLinearVelocity.set(snap.linVel);
+			newSub.latestAngularVelocity.set(snap.angVel);
+			newSub.updateLastPose();
+			newSub.updateBoundingBox();
+			newSub.forceUpdateGlobalBounds();
+			SpaceTransition.markCooldown(newSub.getUniqueId(), dstNow);
+			SpaceTransition.markCooldown(newSub.getUniqueId(), now);
+			remapped.put(snap.oldSub, newSub);
+		}
+
+		for (ConstraintSnapshot cs : internalConstraints) {
+			ServerSubLevel na = remapped.get(cs.a);
+			ServerSubLevel nb = remapped.get(cs.b);
+			if (na != null && nb != null) {
+				dstPipeline.addConstraint(na, nb, cs.config);
+			}
+		}
+
+		// 1. Teleport standing entities and seated root vehicles (e.g. SeatEntity) before removing source sublevels.
+		for (StandingCrew crew : standing) {
+			if (!crew.entity.isRemoved()) {
+				SpaceTransition.teleportEntity(crew.entity, dstLevel, crew.dstPos, crew.velocity, dstNow);
+			}
+		}
+
+		Map<Entity, Entity> movedVehicles = new IdentityHashMap<>();
+		for (SeatedCrew crew : seated) {
+			Entity root = crew.rootVehicle;
+			if (!movedVehicles.containsKey(root) && !root.isRemoved()) {
+				Entity movedRoot = SpaceTransition.teleportEntity(root, dstLevel, crew.vehicleDstPos, crew.velocity, dstNow);
+				movedVehicles.put(root, movedRoot);
+			}
+		}
+
+		// 2. Remove source sublevels while players are still in srcLevel so stop-tracking packets hit the right level.
+		for (ServerSubLevel sub : group) {
+			srcContainer.getHoldingChunkMap().queueDeletion(sub);
+			srcContainer.removeSubLevel(sub, SubLevelRemovalReason.REMOVED);
+		}
+
+		// 3. Teleport seated players and defer mounting by 2 ticks so ChunkMap syncs SeatEntity to the client first.
+		for (SeatedCrew crew : seated) {
+			Entity movedRoot = movedVehicles.get(crew.rootVehicle);
+			Entity movedPlayer = SpaceTransition.teleportEntity(crew.player, dstLevel, dstOrigin.add(crew.playerOffset), crew.velocity, dstNow);
+			if (movedRoot != null && !movedRoot.isRemoved() && movedPlayer != movedRoot) {
+				PENDING_MOUNTS.add(new PendingMount(dstLevel, movedPlayer.getUUID(), movedRoot.getUUID(), 2));
+			}
+		}
+
+		dstLevel.getServer().execute(() -> dstContainer.trackingSystem().tick(dstContainer));
+		LOGGER.info(
+			"Transferred {} sublevel(s) and {} standing / {} seated crew to {}",
+			created.size(), standing.size(), seated.size(), dstLevel.dimension().location()
+		);
+	}
+
 	/**
 	 * Adjusts Rapier's built-in -Y world gravity inside {@link dev.cubism.cube.CubeGravity}'s beveled edge zone
 	 * (and weightless space) by applying {@code (dir - (0, -1, 0)) * g * dt}, and parallel-transports tangential
@@ -309,9 +634,26 @@ public final class SeamSubLevels {
 	public static void applyPlanetaryGravity(
 		ServerLevel level, ServerSubLevelContainer container, PhysicsPipeline pipeline, Vector3dc worldGravity, double dt
 	) {
-		SeamLayout layout = SeamLayout.of(level);
 		double mag = worldGravity.length();
-		if (layout == null || mag <= 0.0 || dt <= 0.0) {
+		if (mag <= 0.0 || dt <= 0.0) {
+			return;
+		}
+		if (dev.cubism.space.PlanetRegistry.isSpace(level)) {
+			Vector3d deltaV = new Vector3d(0.0, mag * dt, 0.0);
+			Vector3d zeroOmega = new Vector3d();
+			for (ServerSubLevel subLevel : container.getAllSubLevels()) {
+				if (subLevel.isRemoved()) {
+					continue;
+				}
+				MassData massData = subLevel.getMassTracker();
+				if (massData != null && !massData.isInvalid() && massData.getMass() > 0.0) {
+					pipeline.addLinearAndAngularVelocity(subLevel, deltaV, zeroOmega);
+				}
+			}
+			return;
+		}
+		SeamLayout layout = SeamLayout.of(level);
+		if (layout == null) {
 			return;
 		}
 		double bevelRadius = Math.max(1.0, layout.gravity.turnRadius());

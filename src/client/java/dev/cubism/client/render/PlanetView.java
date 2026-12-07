@@ -18,8 +18,10 @@ import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.Level;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.LoggerFactory;
 
@@ -36,72 +38,120 @@ public final class PlanetView {
 
 	public static final ResourceLocation TEXTURE = ResourceLocation.fromNamespaceAndPath("cubism", "dynamic/planet");
 	private static final int TEXTURE_OFFSET = 1024;
-	private static @Nullable DynamicTexture texture;
 
-	private static byte @Nullable [] data;
-	private static final @Nullable VertexBuffer[] faceMeshes = new VertexBuffer[SeamLayout.FACES.length];
-	private static boolean ready;
-	private static int vertices;
-	private static @Nullable SeamLayout builtFor;
+	private static final class Entry {
+		final ResourceLocation textureId;
+		@Nullable DynamicTexture texture;
+		byte @Nullable [] data;
+		final @Nullable VertexBuffer[] faceMeshes = new VertexBuffer[SeamLayout.FACES.length];
+		boolean ready;
+		int vertices;
+		@Nullable SeamLayout builtFor;
+
+		Entry(ResourceKey<Level> dim) {
+			this.textureId = dim.equals(Level.OVERWORLD)
+				? TEXTURE
+				: ResourceLocation.fromNamespaceAndPath("cubism", "dynamic/planet_" + dim.location().getNamespace() + "_" + dim.location().getPath().replace('/', '_'));
+		}
+
+		void closeMeshes() {
+			for (int face = 0; face < this.faceMeshes.length; face++) {
+				if (this.faceMeshes[face] != null) {
+					this.faceMeshes[face].close();
+					this.faceMeshes[face] = null;
+				}
+			}
+			this.ready = false;
+			this.builtFor = null;
+			this.vertices = 0;
+		}
+	}
+
+	private static final Map<ResourceKey<Level>, Entry> ENTRIES = new HashMap<>();
 
 	private PlanetView() {}
 
-	public static void receive(CubeNetworking.PlanetPayload payload) {
-		load(payload.data());
+	/** Registers a 1x1 placeholder at {@link #TEXTURE} so Iris/TextureManager never logs FileNotFoundException before PlanetPayload arrives. */
+	public static void ensurePlaceholderTexture() {
+		Entry overworld = ENTRIES.computeIfAbsent(Level.OVERWORLD, Entry::new);
+		if (overworld.texture == null) {
+			DynamicTexture tex = new DynamicTexture(1, 1, false);
+			tex.getPixels().setPixelRGBA(0, 0, 0);
+			tex.upload();
+			Minecraft.getInstance().getTextureManager().register(TEXTURE, tex);
+			overworld.texture = tex;
+		}
 	}
 
-	public static void load(byte[] bytes) {
-		close();
-		data = bytes;
-		LoggerFactory.getLogger("cubism").info("Planet map received: {} bytes, layout {}", bytes.length, SeamClient.layout != null);
+	public static void receive(CubeNetworking.PlanetPayload payload) {
+		load(payload.dimension(), payload.data());
+	}
+
+	public static void load(ResourceKey<Level> dim, byte[] bytes) {
+		Entry entry = ENTRIES.computeIfAbsent(dim, Entry::new);
+		entry.closeMeshes();
+		entry.data = bytes;
+		LoggerFactory.getLogger("cubism").info("Planet map received for {}: {} bytes", dim.location(), bytes.length);
 	}
 
 	public static void close() {
-		for (int face = 0; face < faceMeshes.length; face++) {
-			if (faceMeshes[face] != null) {
-				faceMeshes[face].close();
-				faceMeshes[face] = null;
-			}
+		for (Entry entry : ENTRIES.values()) {
+			entry.closeMeshes();
 		}
-		ready = false;
-		builtFor = null;
-		vertices = 0;
 	}
 
 	public static void clear() {
 		close();
-		data = null;
-	}
-
-	/** Prepares and returns the per-face mesh buffers if ready, or null. */
-	static @Nullable VertexBuffer @Nullable [] faceMeshes() {
-		prepare();
-		return ready ? faceMeshes : null;
-	}
-
-	/** Builds the mesh and the texture when the data or the layout is new. */
-	static void prepare() {
-		SeamLayout layout = SeamClient.layout;
-		if (data == null || layout == null || (ready && builtFor == layout)) {
-			return;
+		for (Entry entry : ENTRIES.values()) {
+			entry.data = null;
 		}
-		close();
-		build(layout, data);
-		builtFor = layout;
+		ENTRIES.clear();
+	}
+
+	/** Prepares and returns the per-face mesh buffers for the current client level if ready, or null. */
+	static @Nullable VertexBuffer @Nullable [] faceMeshes() {
+		Minecraft mc = Minecraft.getInstance();
+		if (mc.level == null || SeamClient.layout == null) {
+			return null;
+		}
+		return faceMeshes(mc.level.dimension(), SeamClient.layout);
+	}
+
+	static @Nullable VertexBuffer @Nullable [] faceMeshes(ResourceKey<Level> dim, @Nullable SeamLayout layout) {
+		Entry entry = ENTRIES.get(dim);
+		if (entry == null || entry.data == null || layout == null) {
+			return null;
+		}
+		if (!entry.ready || entry.builtFor != layout) {
+			entry.closeMeshes();
+			build(entry, layout, entry.data);
+			entry.builtFor = layout;
+		}
+		return entry.ready ? entry.faceMeshes : null;
+	}
+
+	/** Prepares the current level's planet mesh if data is available. */
+	static void prepare() {
+		Minecraft mc = Minecraft.getInstance();
+		if (mc.level != null && SeamClient.layout != null) {
+			faceMeshes(mc.level.dimension(), SeamClient.layout);
+		}
 	}
 
 	static int vertices() {
-		return vertices;
+		Minecraft mc = Minecraft.getInstance();
+		Entry entry = mc.level == null ? null : ENTRIES.get(mc.level.dimension());
+		return entry == null ? 0 : entry.vertices;
 	}
 
 	/** Cells are columns: a flat top at one height, and a wall on each side where the next cell is lower. */
-	private static void build(SeamLayout layout, byte[] bytes) {
+	private static void build(Entry entry, SeamLayout layout, byte[] bytes) {
 		int cells = PlanetMap.CELLS;
 		int nodes = cells + 1;
 		int faces = SeamLayout.FACES.length;
 		if (bytes.length != faces * nodes * nodes * PlanetMap.BYTES_PER_NODE) {
 			LoggerFactory.getLogger("cubism").warn("Planet map has {} bytes, expected {}", bytes.length, faces * nodes * nodes * PlanetMap.BYTES_PER_NODE);
-			data = null;
+			entry.data = null;
 			return;
 		}
 		ByteBuffer in = ByteBuffer.wrap(bytes);
@@ -127,7 +177,7 @@ public final class PlanetView {
 				}
 			}
 		}
-		fillTexture(layout, top, nodeCold);
+		fillTexture(entry, layout, top, nodeCold);
 		Corners corners = new Corners(layout);
 		Map<EdgeKey, List<int[]>> edges = new HashMap<>();
 		for (int face = 0; face < faces; face++) {
@@ -185,21 +235,21 @@ public final class PlanetView {
 					vb.bind();
 					vb.upload(meshData);
 					VertexBuffer.unbind();
-					faceMeshes[face] = vb;
+					entry.faceMeshes[face] = vb;
 				}
 			}
 		}
-		vertices = total;
-		ready = true;
+		entry.vertices = total;
+		entry.ready = true;
 	}
 
-	private static void fillTexture(SeamLayout layout, int[][] top, boolean[][] nodeCold) {
+	private static void fillTexture(Entry entry, SeamLayout layout, int[][] top, boolean[][] nodeCold) {
 		int cells = PlanetMap.CELLS;
-		DynamicTexture target = texture;
-		if (target == null) {
+		DynamicTexture target = entry.texture;
+		if (target == null || target.getPixels().getWidth() != cells * SeamLayout.FACES.length) {
 			target = new DynamicTexture(cells * SeamLayout.FACES.length, cells + 1, false);
-			Minecraft.getInstance().getTextureManager().register(TEXTURE, target);
-			texture = target;
+			Minecraft.getInstance().getTextureManager().register(entry.textureId, target);
+			entry.texture = target;
 		}
 		int radius = layout.radius;
 		int highest = Integer.MIN_VALUE;

@@ -33,6 +33,25 @@ public class CubismClient {
 	public static void init(IEventBus modEventBus) {
 		LoadTrace.enabled |= ClientConfig.traceLoads;
 		CubeSky.init(modEventBus);
+		modEventBus.addListener((net.neoforged.neoforge.client.event.RegisterGuiLayersEvent event) -> {
+			event.registerAboveAll(
+				net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("cubism", "space_boundary"),
+				dev.cubism.client.render.SpaceBoundaryHud::render
+			);
+		});
+		modEventBus.addListener((net.neoforged.neoforge.client.event.RegisterDimensionSpecialEffectsEvent event) -> {
+			event.register(dev.cubism.CubismMod.SPACE_EFFECTS, new net.minecraft.client.renderer.DimensionSpecialEffects(Float.NaN, false, net.minecraft.client.renderer.DimensionSpecialEffects.SkyType.NORMAL, false, false) {
+				@Override
+				public net.minecraft.world.phys.Vec3 getBrightnessDependentFogColor(net.minecraft.world.phys.Vec3 fogColor, float brightness) {
+					return net.minecraft.world.phys.Vec3.ZERO;
+				}
+
+				@Override
+				public boolean isFoggyAt(int x, int y) {
+					return false;
+				}
+			});
+		});
 
 		// Debug: writes a trace of the next seconds to logs/cubism-load-<time>.log, with the lines of DebugTrace.
 		NeoForge.EVENT_BUS.addListener((RegisterClientCommandsEvent event) -> {
@@ -69,9 +88,24 @@ public class CubismClient {
 		};
 
 		CubeNetworking.planetHandler = PlanetView::receive;
+		CubeNetworking.planetsHandler = payload -> {
+			dev.cubism.space.PlanetRegistry.setClient(payload.planets());
+			for (dev.cubism.space.PlanetRegistry.PlanetEntry entry : payload.planets()) {
+				if (entry.nether() && SeamLayout.ofClient(entry.dimension()) == null) {
+					SeamLayout overworld = SeamLayout.ofClient(net.minecraft.world.level.Level.OVERWORLD);
+					if (overworld != null) {
+						SeamLayout.registerClient(entry.dimension(), SeamLayout.nether(overworld));
+					}
+				}
+			}
+		};
 
 		if (SeamClient.SABLE) {
 			CubeNetworking.subLevelCrossHandler = dev.cubism.client.compat.sable.SableClientRender::handleCross;
+			CubeNetworking.spaceGhostSyncHandler = dev.cubism.client.compat.sable.SpaceGhostSubLevels::handleSync;
+			CubeNetworking.spaceGhostPoseHandler = dev.cubism.client.compat.sable.SpaceGhostSubLevels::handlePose;
+			CubeNetworking.spaceGhostRemoveHandler = dev.cubism.client.compat.sable.SpaceGhostSubLevels::handleRemove;
+			NeoForge.EVENT_BUS.addListener(dev.cubism.client.compat.sable.SpaceGhostSubLevels::onRenderStage);
 		}
 
 		CubeNetworking.movingBlockHandler = payload -> {
@@ -97,6 +131,10 @@ public class CubismClient {
 			if (event.getLevel() instanceof ClientLevel level) {
 				SeamRenderer.clear();
 				SeamClient.layout = SeamLayout.of(level);
+				PlanetView.ensurePlaceholderTexture();
+				if (SeamClient.SABLE && !dev.cubism.space.PlanetRegistry.isSpace(level)) {
+					dev.cubism.client.compat.sable.SpaceGhostSubLevels.clear();
+				}
 			}
 		});
 

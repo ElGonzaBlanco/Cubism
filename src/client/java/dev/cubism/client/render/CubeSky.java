@@ -46,6 +46,8 @@ public final class CubeSky {
 	private static @Nullable VertexBuffer box;
 	private static @Nullable DynamicTexture table;
 	private static boolean active;
+	private static boolean interplanetary;
+	private static final Vector3f INTERPLANETARY_CAM = new Vector3f();
 	private static final Matrix4f FRAME = new Matrix4f();
 	private static final Vector3f SUN = new Vector3f();
 	private static float radius;
@@ -222,6 +224,7 @@ public final class CubeSky {
 
 	/** Samples the colors of the day and the position of the camera and the sun for the current frame. */
 	public static void extract(ClientLevel level, Vec3 camera, Vec3 body, double ticks, float partialTicks) {
+		interplanetary = false;
 		SeamLayout layout = SeamLayout.of(level);
 		CubeTime.State time = ((CubeTimeLevel) level).cubism$cubeTime();
 		active = layout != null && time != null;
@@ -346,8 +349,29 @@ public final class CubeSky {
 		RenderSystem.enableCull();
 	}
 
+	/** Sets up starfield, sun, and multi-planet rendering when the camera is in {@code cubism:space}. */
+	public static void extractInterplanetary(Vec3 camera) {
+		active = true;
+		interplanetary = true;
+		orbit = 1.0F;
+		fogClear = 1.0F;
+		starMax = 1.0F;
+		planetSkyEnd = 1.0F;
+		moonBrightness = 1.0F;
+		INTERPLANETARY_CAM.set((float) camera.x, (float) camera.y, (float) camera.z);
+		if (celestial != null) {
+			celestial.getColumn(1, SUN).normalize();
+		} else {
+			SUN.set(0.0F, 1.0F, 0.0F);
+		}
+		TILT.identity();
+	}
+
 	/** Draws the air over the space and stars. */
 	public static void renderAir(Matrix4f modelView, Matrix4f projection) {
+		if (interplanetary) {
+			return;
+		}
 		ShaderInstance shader = airShader;
 		DynamicTexture texture = table;
 		if (shader == null || texture == null) {
@@ -376,14 +400,51 @@ public final class CubeSky {
 		RenderSystem.enableCull();
 	}
 
-	/** Draws the coarse planet over the stars, when the camera is in orbit. */
+	/** Draws the coarse planet(s) over the stars, when in orbit or {@code cubism:space}. */
 	public static void renderPlanet(Matrix4f modelView, Matrix4f projection) {
 		ShaderInstance shader = PlanetView.shader;
-		@Nullable VertexBuffer @Nullable [] faces = orbit > 0.0F && shader != null ? PlanetView.faceMeshes() : null;
+		if (orbit <= 0.0F || shader == null) {
+			return;
+		}
+		if (interplanetary) {
+			java.util.List<dev.cubism.space.PlanetRegistry.PlanetEntry> planets = new java.util.ArrayList<>(dev.cubism.space.PlanetRegistry.all(true));
+			planets.sort((a, b) -> Double.compare(
+				b.distanceToSqr(INTERPLANETARY_CAM.x, INTERPLANETARY_CAM.y, INTERPLANETARY_CAM.z),
+				a.distanceToSqr(INTERPLANETARY_CAM.x, INTERPLANETARY_CAM.y, INTERPLANETARY_CAM.z)
+			));
+			for (dev.cubism.space.PlanetRegistry.PlanetEntry planet : planets) {
+				SeamLayout planetLayout = SeamLayout.ofClient(planet.dimension());
+				@Nullable VertexBuffer @Nullable [] faces = PlanetView.faceMeshes(planet.dimension(), planetLayout);
+				if (faces == null || planetLayout == null) {
+					continue;
+				}
+				FRAME.identity();
+				FRAME.setColumn(3, new Vector4f(
+					(float) (INTERPLANETARY_CAM.x - planet.centerX()),
+					(float) (INTERPLANETARY_CAM.y - planet.centerY()),
+					(float) (INTERPLANETARY_CAM.z - planet.centerZ()),
+					0.0F
+				));
+				drawPlanetFaces(modelView, projection, shader, faces, planetLayout, planet.radius(), planet.atmosphereColor(), planet.atmosphereStrength());
+			}
+			return;
+		}
+		@Nullable VertexBuffer @Nullable [] faces = PlanetView.faceMeshes();
 		SeamLayout layout = SeamClient.layout;
 		if (faces == null || layout == null) {
 			return;
 		}
+		ClientLevel level = Minecraft.getInstance().level;
+		dev.cubism.space.PlanetRegistry.PlanetEntry entry = level == null ? null : dev.cubism.space.PlanetRegistry.byDimension(level.dimension(), true);
+		int atmoColor = entry != null ? entry.atmosphereColor() : 0x73A6FF;
+		float atmoStrength = entry != null ? entry.atmosphereStrength() : 0.60F;
+		drawPlanetFaces(modelView, projection, shader, faces, layout, radius, atmoColor, atmoStrength);
+	}
+
+	private static void drawPlanetFaces(
+		Matrix4f modelView, Matrix4f projection, ShaderInstance shader,
+		@Nullable VertexBuffer[] faces, SeamLayout layout, float planetRadius, int atmoColor, float atmoStrength
+	) {
 		Vector3f camera = FRAME.getTranslation(new Vector3f());
 		Integer[] order = new Integer[SeamLayout.FACES.length];
 		double[] distance = new double[order.length];
@@ -402,11 +463,20 @@ public final class CubeSky {
 		RenderSystem.depthMask(false);
 		RenderSystem.enableBlend();
 		RenderSystem.defaultBlendFunc();
-		RenderSystem.setShaderColor(radius, starMax, orbit, planetSkyEnd);
+		RenderSystem.setShaderColor(planetRadius, starMax, orbit, planetSkyEnd);
 		RenderSystem.setTextureMatrix(FRAME);
 		Uniform modelOffset = shader.getUniform("ModelOffset");
 		if (modelOffset != null) {
 			modelOffset.set(SUN);
+		}
+		Uniform atmosphereUniform = shader.getUniform("AtmosphereColor");
+		if (atmosphereUniform != null) {
+			atmosphereUniform.set(
+				((atmoColor >> 16) & 0xFF) / 255.0F,
+				((atmoColor >> 8) & 0xFF) / 255.0F,
+				(atmoColor & 0xFF) / 255.0F,
+				atmoStrength
+			);
 		}
 		try {
 			for (int face : order) {
@@ -426,6 +496,7 @@ public final class CubeSky {
 
 	public static void reset() {
 		active = false;
+		interplanetary = false;
 		orbit = 0.0F;
 		fogClear = 0.0F;
 		celestial = null;

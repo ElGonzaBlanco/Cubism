@@ -2,16 +2,19 @@ package dev.cubism.network;
 
 import dev.cubism.CubismMod;
 import dev.cubism.cube.SeamLayout;
+import dev.cubism.space.PlanetRegistry;
 import dev.cubism.worldgen.CubeSettings;
 import dev.cubism.worldgen.PlanetMap;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.UUIDUtil;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -39,7 +42,11 @@ public final class CubeNetworking {
 	public static Consumer<SeamPayload> seamHandler = p -> {};
 	public static Consumer<MovingBlockPayload> movingBlockHandler = p -> {};
 	public static Consumer<PlanetPayload> planetHandler = p -> {};
+	public static Consumer<PlanetsPayload> planetsHandler = p -> {};
 	public static Consumer<SubLevelCrossPayload> subLevelCrossHandler = p -> {};
+	public static Consumer<SpaceGhostSyncPayload> spaceGhostSyncHandler = p -> {};
+	public static Consumer<SpaceGhostPosePayload> spaceGhostPoseHandler = p -> {};
+	public static Consumer<SpaceGhostRemovePayload> spaceGhostRemoveHandler = p -> {};
 
 	private CubeNetworking() {}
 
@@ -64,16 +71,31 @@ public final class CubeNetworking {
 		}
 	}
 
-	/** The coarse map of the surface for the view from space, see {@link dev.cubism.worldgen.PlanetMap}. */
-	public record PlanetPayload(byte[] data) implements CustomPacketPayload {
+	/** The coarse map of a planet's surface for the view from space, see {@link dev.cubism.worldgen.PlanetMap}. */
+	public record PlanetPayload(ResourceKey<Level> dimension, byte[] data) implements CustomPacketPayload {
 		public static final Type<PlanetPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(CubismMod.MOD_ID, "planet"));
 		public static final StreamCodec<RegistryFriendlyByteBuf, PlanetPayload> CODEC = StreamCodec.composite(
+			ResourceKey.streamCodec(Registries.DIMENSION), PlanetPayload::dimension,
 			ByteBufCodecs.BYTE_ARRAY, PlanetPayload::data,
 			PlanetPayload::new
 		);
 
 		@Override
 		public Type<PlanetPayload> type() {
+			return TYPE;
+		}
+	}
+
+	/** All registered cube planets, their interplanetary coordinates, and orbital transition radii. */
+	public record PlanetsPayload(List<PlanetRegistry.PlanetEntry> planets) implements CustomPacketPayload {
+		public static final Type<PlanetsPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(CubismMod.MOD_ID, "planets"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, PlanetsPayload> CODEC = StreamCodec.composite(
+			PlanetRegistry.PlanetEntry.CODEC.apply(ByteBufCodecs.list()), PlanetsPayload::planets,
+			PlanetsPayload::new
+		);
+
+		@Override
+		public Type<PlanetsPayload> type() {
 			return TYPE;
 		}
 	}
@@ -119,6 +141,96 @@ public final class CubeNetworking {
 		}
 	}
 
+	/** Full block + pose snapshot of a contraption in the closest planet's local SPACE, rendered as a ghost in cubism:space. */
+	public record SpaceGhostSyncPayload(
+		UUID subLevelId, double x, double y, double z, float qx, float qy, float qz, float qw, int[] packedBlocks
+	) implements CustomPacketPayload {
+		public static final Type<SpaceGhostSyncPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(CubismMod.MOD_ID, "space_ghost_sync"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, SpaceGhostSyncPayload> CODEC = new StreamCodec<>() {
+			@Override
+			public SpaceGhostSyncPayload decode(RegistryFriendlyByteBuf buf) {
+				UUID id = UUIDUtil.STREAM_CODEC.decode(buf);
+				double x = buf.readDouble(), y = buf.readDouble(), z = buf.readDouble();
+				float qx = buf.readFloat(), qy = buf.readFloat(), qz = buf.readFloat(), qw = buf.readFloat();
+				int len = ByteBufCodecs.VAR_INT.decode(buf);
+				int[] blocks = new int[len];
+				for (int i = 0; i < len; i++) {
+					blocks[i] = ByteBufCodecs.VAR_INT.decode(buf);
+				}
+				return new SpaceGhostSyncPayload(id, x, y, z, qx, qy, qz, qw, blocks);
+			}
+
+			@Override
+			public void encode(RegistryFriendlyByteBuf buf, SpaceGhostSyncPayload p) {
+				UUIDUtil.STREAM_CODEC.encode(buf, p.subLevelId());
+				buf.writeDouble(p.x());
+				buf.writeDouble(p.y());
+				buf.writeDouble(p.z());
+				buf.writeFloat(p.qx());
+				buf.writeFloat(p.qy());
+				buf.writeFloat(p.qz());
+				buf.writeFloat(p.qw());
+				ByteBufCodecs.VAR_INT.encode(buf, p.packedBlocks().length);
+				for (int v : p.packedBlocks()) {
+					ByteBufCodecs.VAR_INT.encode(buf, v);
+				}
+			}
+		};
+
+		@Override
+		public Type<SpaceGhostSyncPayload> type() {
+			return TYPE;
+		}
+	}
+
+	/** Pose update for a synced ghost contraption in cubism:space. */
+	public record SpaceGhostPosePayload(
+		UUID subLevelId, double x, double y, double z, float qx, float qy, float qz, float qw
+	) implements CustomPacketPayload {
+		public static final Type<SpaceGhostPosePayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(CubismMod.MOD_ID, "space_ghost_pose"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, SpaceGhostPosePayload> CODEC = new StreamCodec<>() {
+			@Override
+			public SpaceGhostPosePayload decode(RegistryFriendlyByteBuf buf) {
+				return new SpaceGhostPosePayload(
+					UUIDUtil.STREAM_CODEC.decode(buf),
+					buf.readDouble(), buf.readDouble(), buf.readDouble(),
+					buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat()
+				);
+			}
+
+			@Override
+			public void encode(RegistryFriendlyByteBuf buf, SpaceGhostPosePayload p) {
+				UUIDUtil.STREAM_CODEC.encode(buf, p.subLevelId());
+				buf.writeDouble(p.x());
+				buf.writeDouble(p.y());
+				buf.writeDouble(p.z());
+				buf.writeFloat(p.qx());
+				buf.writeFloat(p.qy());
+				buf.writeFloat(p.qz());
+				buf.writeFloat(p.qw());
+			}
+		};
+
+		@Override
+		public Type<SpaceGhostPosePayload> type() {
+			return TYPE;
+		}
+	}
+
+	/** Removes a ghost contraption from the client's cubism:space view. */
+	public record SpaceGhostRemovePayload(UUID subLevelId) implements CustomPacketPayload {
+		public static final Type<SpaceGhostRemovePayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(CubismMod.MOD_ID, "space_ghost_remove"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, SpaceGhostRemovePayload> CODEC = StreamCodec.composite(
+			UUIDUtil.STREAM_CODEC, SpaceGhostRemovePayload::subLevelId,
+			SpaceGhostRemovePayload::new
+		);
+
+		@Override
+		public Type<SpaceGhostRemovePayload> type() {
+			return TYPE;
+		}
+	}
+
 	private record PendingMovingBlock(ServerLevel level, MovingBlockPayload payload) {}
 
 	private static final List<PendingMovingBlock> PENDING_MOVING_BLOCKS = new ArrayList<>();
@@ -140,11 +252,16 @@ public final class CubeNetworking {
 			registrar.playToClient(SeamPayload.TYPE, SeamPayload.CODEC, (payload, context) -> seamHandler.accept(payload));
 			registrar.playToClient(MovingBlockPayload.TYPE, MovingBlockPayload.CODEC, (payload, context) -> movingBlockHandler.accept(payload));
 			registrar.playToClient(PlanetPayload.TYPE, PlanetPayload.CODEC, (payload, context) -> planetHandler.accept(payload));
+			registrar.playToClient(PlanetsPayload.TYPE, PlanetsPayload.CODEC, (payload, context) -> planetsHandler.accept(payload));
 			registrar.playToClient(SubLevelCrossPayload.TYPE, SubLevelCrossPayload.CODEC, (payload, context) -> subLevelCrossHandler.accept(payload));
+			registrar.playToClient(SpaceGhostSyncPayload.TYPE, SpaceGhostSyncPayload.CODEC, (payload, context) -> spaceGhostSyncHandler.accept(payload));
+			registrar.playToClient(SpaceGhostPosePayload.TYPE, SpaceGhostPosePayload.CODEC, (payload, context) -> spaceGhostPoseHandler.accept(payload));
+			registrar.playToClient(SpaceGhostRemovePayload.TYPE, SpaceGhostRemovePayload.CODEC, (payload, context) -> spaceGhostRemoveHandler.accept(payload));
 		});
 
 		NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> {
 			PlanetMap.clear();
+			PlanetRegistry.clear();
 			PENDING_MOVING_BLOCKS.clear();
 		});
 		NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.LevelEvent.Unload event) -> {
@@ -170,21 +287,30 @@ public final class CubeNetworking {
 			if (!(event.getEntity() instanceof ServerPlayer player)) {
 				return;
 			}
+			dev.cubism.space.SpaceTransition.markCooldown(player.getUUID(), player.level().getGameTime() + 40L);
 			MinecraftServer server = player.server;
 			if (SeamLayout.of(server.overworld()) != null) {
+				PlanetRegistry.rebuildFromServer();
 				CubeSettings settings = CubeSettings.of(server.overworld().getChunkSource().getGenerator());
 				int[] depths = settings.layerDepths();
 				ServerLevel nether = server.getLevel(Level.NETHER);
 				PacketDistributor.sendToPlayer(player, new SeamPayload(settings.diameterChunks(), settings.edgeRounding(), depths[0], depths[1], nether != null && SeamLayout.of(nether) != null));
-				// The map is made in the background and goes out when it is ready.
-				PlanetMap.of(server.overworld()).thenAccept(data -> server.execute(() -> {
-					if (!player.hasDisconnected()) {
-						PacketDistributor.sendToPlayer(player, new PlanetPayload(data));
+				PacketDistributor.sendToPlayer(player, new PlanetsPayload(PlanetRegistry.all(false)));
+				// Maps are made in the background and go out when ready.
+				for (ResourceKey<Level> dim : SeamLayout.serverLevels().keySet()) {
+					ServerLevel planetLevel = server.getLevel(dim);
+					if (planetLevel == null) {
+						continue;
 					}
-				})).exceptionally(error -> {
-					org.slf4j.LoggerFactory.getLogger("cubism").error("The planet map failed", error);
-					return null;
-				});
+					PlanetMap.of(planetLevel).thenAccept(data -> server.execute(() -> {
+						if (!player.hasDisconnected()) {
+							PacketDistributor.sendToPlayer(player, new PlanetPayload(dim, data));
+						}
+					})).exceptionally(error -> {
+						org.slf4j.LoggerFactory.getLogger("cubism").error("The planet map failed for {}", dim.location(), error);
+						return null;
+					});
+				}
 			}
 		});
 	}

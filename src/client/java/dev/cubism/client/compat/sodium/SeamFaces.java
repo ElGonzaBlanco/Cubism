@@ -168,7 +168,11 @@ public final class SeamFaces {
 	public static void destroyAllBut(@Nullable RenderSectionManager keep) {
 		for (int f = 0; f < FACES; f++) {
 			if (managers[f] != null && managers[f] != keep) {
-				managers[f].destroy();
+				try {
+					managers[f].destroy();
+				} catch (IllegalStateException ignored) {
+					// ChunkBuilder worker threads may already be stopped on dimension/level unload.
+				}
 			}
 			managers[f] = null;
 			drawn[f] = false;

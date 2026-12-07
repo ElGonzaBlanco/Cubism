@@ -100,7 +100,8 @@ public abstract class EntityMixin implements GravityEntityAccess {
 	private void cubism$lockedFallGoesOn(CallbackInfo ci) {
 		SeamLayout layout = SeamLayout.of(this.level);
 		// Space has no bottom: its storage Y is the cube Y, which goes far below the bottom of the world.
-		if (GravityLock.fallsOn((Entity) (Object) this)
+		if (dev.cubism.space.PlanetRegistry.isSpace(this.level)
+			|| GravityLock.fallsOn((Entity) (Object) this)
 			|| layout != null && layout.hasSpace() && layout.regionOfX(Mth.floor(this.position.x)) == SeamLayout.SPACE) {
 			ci.cancel();
 		}

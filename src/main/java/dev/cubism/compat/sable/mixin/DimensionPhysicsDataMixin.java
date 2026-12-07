@@ -19,11 +19,20 @@ import org.spongepowered.asm.mixin.Mixin;
  */
 @Mixin(value = DimensionPhysicsData.class, remap = false)
 public abstract class DimensionPhysicsDataMixin {
+	@WrapMethod(method = "getGravity(Lnet/minecraft/world/level/Level;)Lorg/joml/Vector3d;")
+	private static Vector3d cubism$spaceZeroGravity(Level level, Operation<Vector3d> original) {
+		Vector3d base = original.call(level);
+		return dev.cubism.space.PlanetRegistry.isSpace(level) ? base.set(0.0, 0.0, 0.0) : base;
+	}
+
 	@WrapMethod(method = "getGravity(Lnet/minecraft/world/level/Level;Lorg/joml/Vector3dc;Lorg/joml/Vector3d;)Lorg/joml/Vector3d;")
 	private static Vector3d cubism$planetaryGravity(
 		Level level, Vector3dc pos, Vector3d dest, Operation<Vector3d> original
 	) {
 		Vector3d base = original.call(level, pos, dest);
+		if (dev.cubism.space.PlanetRegistry.isSpace(level)) {
+			return base.set(0.0, 0.0, 0.0);
+		}
 		SeamLayout layout = level instanceof ServerLevel sl && sl.getChunkSource() == null ? null : SeamLayout.of(level);
 		double mag = base.length();
 		if (layout == null || mag <= 0.0) {
@@ -37,6 +46,9 @@ public abstract class DimensionPhysicsDataMixin {
 	private static double cubism$planetaryAirPressure(
 		Level level, Vector3dc pos, Operation<Double> original
 	) {
+		if (dev.cubism.space.PlanetRegistry.isSpace(level)) {
+			return 0.0;
+		}
 		SeamLayout layout = level instanceof ServerLevel sl && sl.getChunkSource() == null ? null : SeamLayout.of(level);
 		if (layout == null) {
 			return original.call(level, pos);

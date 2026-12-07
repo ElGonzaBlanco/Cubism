@@ -5,6 +5,7 @@
 uniform mat4 TextureMat;
 uniform vec4 ColorModulator;
 uniform vec3 ModelOffset;
+uniform vec4 AtmosphereColor;
 
 in vec4 vertexColor;
 in vec3 cubePosition;
@@ -32,6 +33,6 @@ void main() {
     vec3 color = vertexColor.rgb * mix(vec3(0.07, 0.09, 0.16), vec3(1.0), day);
     // A thin haze of air over the disc, thicker toward the rim, only on the day side.
     float rim = pow(1.0 - clamp(dot(normal, -view), 0.0, 1.0), 3.0);
-    color = mix(color, vec3(0.45, 0.65, 1.0) * mix(0.15, 1.0, day), rim * 0.6);
+    color = mix(color, AtmosphereColor.rgb * mix(0.15, 1.0, day), rim * AtmosphereColor.a);
     fragColor = vec4(color, smoothstep(0.0, 0.25, ColorModulator.z));
 }

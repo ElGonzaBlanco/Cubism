@@ -74,6 +74,7 @@ public abstract class MinecraftServerMixin {
 	private void cubism$trackProgress(CallbackInfo ci) {
 		SeamLayout layout = SeamLayout.of(this.overworld());
 		if (layout != null) {
+			dev.cubism.space.PlanetRegistry.rebuildFromServer();
 			CubeSettings settings = CubeSettings.of(this.overworld().getChunkSource().getGenerator());
 			LoadTrace.event("server: createLevels done, cube " + settings + ", spawn " + this.overworld().getSharedSpawnPos());
 		} else {

@@ -39,21 +39,20 @@ public final class PlanetMap {
 		thread.setDaemon(true);
 		return thread;
 	});
-	private static @Nullable CompletableFuture<byte[]> pending;
+	private static final java.util.Map<net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>, CompletableFuture<byte[]>> PENDING = new java.util.concurrent.ConcurrentHashMap<>();
 
 	private PlanetMap() {}
 
-	/** The map of the overworld of a server, made once on a worker thread. */
+	/** The map of a cube planet level, made once on a worker thread. */
 	public static synchronized CompletableFuture<byte[]> of(ServerLevel level) {
-		if (pending == null) {
+		return PENDING.computeIfAbsent(level.dimension(), ignored -> {
 			SeamLayout layout = SeamLayout.of(level);
-			pending = CompletableFuture.supplyAsync(() -> build(level, layout), WORKER);
-		}
-		return pending;
+			return CompletableFuture.supplyAsync(() -> build(level, layout), WORKER);
+		});
 	}
 
 	public static synchronized void clear() {
-		pending = null;
+		PENDING.clear();
 	}
 
 	private static byte[] build(ServerLevel level, SeamLayout layout) {
@@ -70,16 +69,29 @@ public final class PlanetMap {
 					int x = layout.offsetX(face) + Math.round(-layout.radius + 2.0F * layout.radius * i / CELLS);
 					for (int j = 0; j <= CELLS; j++) {
 						int z = Math.round(-layout.radius + 2.0F * layout.radius * j / CELLS);
-						int floor = generator.getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, level, random);
-						boolean water = floor <= sea;
-						int top = water ? sea : floor;
-						Biome biome = biomes.getNoiseBiome(x >> 2, top >> 2, z >> 2, sampler).value();
-						int rgb = color(biome, x, z, top - sea, water, sea - floor);
+						int top;
+						int rgb;
+						boolean cold;
+						if (layout.nether) {
+							int floor = generator.getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, level, random);
+							top = layout.surfaceY + 127;
+							Biome biome = biomes.getNoiseBiome(x >> 2, (layout.surfaceY + 48) >> 2, z >> 2, sampler).value();
+							int fog = biome.getFogColor() & 0xFFFFFF;
+							rgb = floor <= layout.surfaceY + 32 ? 0xD85818 : blendRgb(fog == 0 ? 0x5A1E1E : fog, 0x3A1A1A, 0.45F);
+							cold = false;
+						} else {
+							int floor = generator.getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, level, random);
+							boolean water = floor <= sea;
+							top = water ? sea : floor;
+							Biome biome = biomes.getNoiseBiome(x >> 2, top >> 2, z >> 2, sampler).value();
+							rgb = color(biome, x, z, top - sea, water, sea - floor);
+							cold = biome.getBaseTemperature() <= COLD;
+						}
 						out.writeShort(top - layout.surfaceY);
 						out.writeByte(rgb >> 16);
 						out.writeByte(rgb >> 8);
 						out.writeByte(rgb);
-						out.writeByte(biome.getBaseTemperature() <= COLD ? 1 : 0);
+						out.writeByte(cold ? 1 : 0);
 					}
 				}
 			}
@@ -114,5 +126,12 @@ public final class PlanetMap {
 		int g = (int) (((rgb >> 8) & 0xFF) * factor);
 		int b = (int) ((rgb & 0xFF) * factor);
 		return r << 16 | g << 8 | b;
+	}
+
+	private static int blendRgb(int a, int b, float t) {
+		int r = (int) ((((a >> 16) & 0xFF) * (1.0F - t)) + (((b >> 16) & 0xFF) * t));
+		int g = (int) ((((a >> 8) & 0xFF) * (1.0F - t)) + (((b >> 8) & 0xFF) * t));
+		int bl = (int) (((a & 0xFF) * (1.0F - t)) + ((b & 0xFF) * t));
+		return r << 16 | g << 8 | bl;
 	}
 }
