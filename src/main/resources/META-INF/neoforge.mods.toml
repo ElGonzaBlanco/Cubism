@@ -41,6 +41,9 @@ config="cubism.compat.sable.mixins.json"
 [[mixins]]
 config="cubism.compat.sable.client.mixins.json"
 
+[[mixins]]
+config="cubism.compat.lithium.mixins.json"
+
 [[dependencies.cubism]]
 modId="neoforge"
 type="required"
