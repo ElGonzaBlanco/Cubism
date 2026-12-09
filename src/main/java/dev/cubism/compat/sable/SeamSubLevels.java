@@ -31,6 +31,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.RelativeMovement;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -365,18 +366,53 @@ public final class SeamSubLevels {
 
 	private record SeatedCrew(ServerPlayer player, Entity rootVehicle, Vec3 playerOffset, Vec3 vehicleDstPos, Vec3 velocity) {}
 
-	private record StandingCrew(Entity entity, Vec3 dstPos, Vec3 velocity) {}
+	private record StandingCrew(Entity entity, Vec3 dstPos, Vec3 velocity, @Nullable ServerSubLevel anchorSub, @Nullable Vector3d localPos) {}
 
 	private record PendingMount(ServerLevel level, UUID playerId, UUID rootId, int ticksLeft) {}
 
+	private record PendingStandingSync(ServerLevel level, UUID playerId, UUID subId, Vector3d localPos, int ticksLeft) {}
+
 	private static final List<PendingMount> PENDING_MOUNTS = new ArrayList<>();
+	private static final List<PendingStandingSync> PENDING_STANDING = new ArrayList<>();
 
 	public static void clearPendingMounts() {
 		PENDING_MOUNTS.clear();
+		PENDING_STANDING.clear();
+	}
+
+	private static void tickPendingStanding(ServerLevel level) {
+		if (PENDING_STANDING.isEmpty()) {
+			return;
+		}
+		ServerSubLevelContainer container = ServerSubLevelContainer.getContainer(level);
+		PhysicsPipeline pipeline = container.physicsSystem().getPipeline();
+		for (int i = PENDING_STANDING.size() - 1; i >= 0; i--) {
+			PendingStandingSync ps = PENDING_STANDING.get(i);
+			if (ps.level != level) {
+				continue;
+			}
+			ServerPlayer sp = level.getServer().getPlayerList().getPlayer(ps.playerId);
+			if (sp == null || sp.isRemoved() || sp.serverLevel() != level || sp.isPassenger()
+				|| !(container.getSubLevel(ps.subId) instanceof ServerSubLevel sub) || sub.isRemoved()) {
+				PENDING_STANDING.remove(i);
+				continue;
+			}
+			Vector3d worldPos = sub.logicalPose().transformPosition(new Vector3d(ps.localPos));
+			Vector3d lin = pipeline.getLinearVelocity(sub, new Vector3d());
+			sp.setDeltaMovement(lin.x / 20.0, lin.y / 20.0, lin.z / 20.0);
+			sp.fallDistance = 0.0F;
+			sp.connection.teleport(worldPos.x, worldPos.y, worldPos.z, 0.0F, 0.0F, java.util.EnumSet.of(RelativeMovement.X_ROT, RelativeMovement.Y_ROT));
+			if (ps.ticksLeft > 0) {
+				PENDING_STANDING.set(i, new PendingStandingSync(level, ps.playerId, ps.subId, ps.localPos, ps.ticksLeft - 1));
+			} else {
+				PENDING_STANDING.remove(i);
+			}
+		}
 	}
 
 	/** Completes deferred player-to-seat mounts once ChunkMap has synced the destination sublevel and seat entity. */
 	public static void tickPendingMounts(ServerLevel level) {
+		tickPendingStanding(level);
 		if (PENDING_MOUNTS.isEmpty()) {
 			return;
 		}
@@ -420,7 +456,7 @@ public final class SeamSubLevels {
 		List<AABB> preBoxes = new ArrayList<>(group.size());
 		for (ServerSubLevel sub : group) {
 			BoundingBox3dc bb = sub.boundingBox();
-			preBoxes.add(new AABB(bb.minX(), bb.minY(), bb.minZ(), bb.maxX(), bb.maxY(), bb.maxZ()).inflate(2.0));
+			preBoxes.add(new AABB(bb.minX(), bb.minY(), bb.minZ(), bb.maxX(), bb.maxY(), bb.maxZ()).inflate(3.0));
 		}
 
 		List<StandingCrew> standing = new ArrayList<>();
@@ -462,6 +498,15 @@ public final class SeamSubLevels {
 				continue;
 			}
 			boolean sticking = entity instanceof EntityMovementExtension ext && groupSet.contains(ext.sable$getTrackingSubLevel());
+			if (!sticking && entity instanceof EntityStickExtension stick && stick.sable$getPlotPosition() != null) {
+				BlockPos stickPos = BlockPos.containing(stick.sable$getPlotPosition());
+				for (ServerSubLevel sub : group) {
+					if (SableCommonLink.isInSubLevelPlot(srcLevel, stickPos, sub)) {
+						sticking = true;
+						break;
+					}
+				}
+			}
 			boolean insideBox = false;
 			if (!sticking) {
 				AABB ebb = entity.getBoundingBox();
@@ -477,7 +522,13 @@ public final class SeamSubLevels {
 				Vec3 dstPos = SableCommonLink.isPlotPos(srcLevel, entity.blockPosition())
 					? entity.position()
 					: dstOrigin.add(entity.position().subtract(srcOrigin));
-				standing.add(new StandingCrew(entity, dstPos, entity.getDeltaMovement()));
+				ServerSubLevel anchor = entity instanceof EntityMovementExtension ext && ext.sable$getTrackingSubLevel() instanceof ServerSubLevel s && groupSet.contains(s)
+					? s
+					: group.getFirst();
+				Vector3d localPos = entity instanceof ServerPlayer
+					? anchor.logicalPose().transformPositionInverse(new Vector3d(entity.getX(), entity.getY(), entity.getZ()))
+					: null;
+				standing.add(new StandingCrew(entity, dstPos, entity.getDeltaMovement(), anchor, localPos));
 			}
 		}
 
@@ -587,9 +638,9 @@ public final class SeamSubLevels {
 			}
 		}
 
-		// 1. Teleport standing entities and seated root vehicles (e.g. SeatEntity) before removing source sublevels.
+		// 1. Teleport non-player standing entities and seated root vehicles (e.g. SeatEntity) before removing source sublevels.
 		for (StandingCrew crew : standing) {
-			if (!crew.entity.isRemoved()) {
+			if (!(crew.entity instanceof ServerPlayer) && !crew.entity.isRemoved()) {
 				SpaceTransition.teleportEntity(crew.entity, dstLevel, crew.dstPos, crew.velocity, dstNow);
 			}
 		}
@@ -609,7 +660,21 @@ public final class SeamSubLevels {
 			srcContainer.removeSubLevel(sub, SubLevelRemovalReason.REMOVED);
 		}
 
-		// 3. Teleport seated players and defer mounting by 2 ticks so ChunkMap syncs SeatEntity to the client first.
+		// 3. Teleport standing and seated players, deferring seat mounting by 2 ticks so ChunkMap syncs SeatEntity first.
+		for (StandingCrew crew : standing) {
+			if (crew.entity instanceof ServerPlayer sp && !sp.isRemoved()) {
+				ServerSubLevel dstSub = crew.anchorSub != null ? remapped.get(crew.anchorSub) : null;
+				Vec3 vel = crew.velocity;
+				if (dstSub != null) {
+					Vector3d lin = dstPipeline.getLinearVelocity(dstSub, new Vector3d());
+					vel = new Vec3(lin.x / 20.0, lin.y / 20.0, lin.z / 20.0);
+				}
+				Entity movedPlayer = SpaceTransition.teleportEntity(sp, dstLevel, crew.dstPos, vel, dstNow);
+				if (dstSub != null && crew.localPos != null) {
+					PENDING_STANDING.add(new PendingStandingSync(dstLevel, movedPlayer.getUUID(), dstSub.getUniqueId(), crew.localPos, 4));
+				}
+			}
+		}
 		for (SeatedCrew crew : seated) {
 			Entity movedRoot = movedVehicles.get(crew.rootVehicle);
 			Entity movedPlayer = SpaceTransition.teleportEntity(crew.player, dstLevel, dstOrigin.add(crew.playerOffset), crew.velocity, dstNow);
