@@ -114,6 +114,8 @@ public final class CubeShaderPatch {
 		#ifndef VOXY_PATCH
 		    uniform int cubism_active;
 		    uniform int cubism_interplanetary;
+		    uniform int cubism_dhActive;
+		    uniform float cubism_dhLimit;
 		    uniform vec3 cubism_sunPosition;
 		    uniform vec3 cubism_upPosition;
 		    uniform mat4 cubism_cubeFromFeet;
@@ -654,12 +656,12 @@ public final class CubeShaderPatch {
 			source = source.replace("max(length(playerPosAlt.xz), abs(playerPosAlt.y))", "cubismBorderDist(playerPosAlt)")
 				.replace("    float lViewPos = length(playerPos);\n",
 					"""
-					    if (cubism_active != 0) {
+					    if (cubism_dhActive != 0) {
 					        vec3 cubismCube = (cubism_cubeFromView * vec4(viewPos, 1.0)).xyz;
 					        vec3 cubismFaceUp = mat3(cubism_cubeFromFeet) * cubismTurn(vec3(0.0, 1.0, 0.0));
 					        vec3 cubismLat = abs(cubismCube) * (vec3(1.0) - abs(cubismFaceUp));
-					        if (max(abs(cubismCube.x), max(abs(cubismCube.y), abs(cubismCube.z))) > cubism_core + 96.0
-					            || dot(cubismCube, cubismFaceUp) < max(cubismLat.x, max(cubismLat.y, cubismLat.z)) - 0.5) discard;
+					        if (max(abs(cubismCube.x), max(abs(cubismCube.y), abs(cubismCube.z))) > cubism_dhLimit
+					            || dot(cubismCube, cubismFaceUp) < max(cubismLat.x, max(cubismLat.y, cubismLat.z))) discard;
 					    }
 					    float lViewPos = length(playerPos);
 					""");
@@ -668,12 +670,12 @@ public final class CubeShaderPatch {
 			source = source.replace("max(length(playerPos.xz), abs(playerPos.y) * 2.0)", "cubismBorderDist(playerPos)")
 				.replace("    vec3 nViewPos = normalize(viewPos);\n",
 					"""
-					    if (cubism_active != 0) {
+					    if (cubism_dhActive != 0) {
 					        vec3 cubismCube = (cubism_cubeFromView * vec4(viewPos, 1.0)).xyz;
 					        vec3 cubismFaceUp = mat3(cubism_cubeFromFeet) * cubismTurn(vec3(0.0, 1.0, 0.0));
 					        vec3 cubismLat = abs(cubismCube) * (vec3(1.0) - abs(cubismFaceUp));
-					        if (max(abs(cubismCube.x), max(abs(cubismCube.y), abs(cubismCube.z))) > cubism_core + 33.0
-					            || dot(cubismCube, cubismFaceUp) < max(cubismLat.x, max(cubismLat.y, cubismLat.z)) - 0.5) discard;
+					        if (max(abs(cubismCube.x), max(abs(cubismCube.y), abs(cubismCube.z))) > cubism_dhLimit
+					            || dot(cubismCube, cubismFaceUp) < max(cubismLat.x, max(cubismLat.y, cubismLat.z))) discard;
 					    }
 					    vec3 nViewPos = normalize(viewPos);
 					""");
@@ -1080,9 +1082,42 @@ public final class CubeShaderPatch {
 		return source.substring(0, from) + edit.apply(source.substring(from, to)) + source.substring(to);
 	}
 
+	private static final Matrix4f DH_CUBE_FROM_FEET = new Matrix4f();
+
+	private static Matrix4f cubeFromFeet() {
+		if (CubeSky.active()) {
+			return CubeSky.cubeFromFeet();
+		}
+		SeamLayout layout = SeamClient.layout;
+		if (layout == null) {
+			return CubeSky.cubeFromFeet();
+		}
+		net.minecraft.world.phys.Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+		int face = layout.regionOfX(net.minecraft.util.Mth.floor(camera.x));
+		int[] m = layout.rotation(face);
+		DH_CUBE_FROM_FEET.identity();
+		for (int row = 0; row < 3; row++) {
+			for (int column = 0; column < 3; column++) {
+				DH_CUBE_FROM_FEET.setRowColumn(row, column, m[row * 3 + column]);
+			}
+		}
+		double x = camera.x - layout.offsetX(face) - 0.5;
+		double y = camera.y - layout.centerY - 0.5;
+		double z = camera.z - 0.5;
+		DH_CUBE_FROM_FEET.setColumn(3, new org.joml.Vector4f(
+			(float) (m[0] * x + m[1] * y + m[2] * z),
+			(float) (m[3] * x + m[4] * y + m[5] * z),
+			(float) (m[6] * x + m[7] * y + m[8] * z),
+			1.0F
+		));
+		return DH_CUBE_FROM_FEET;
+	}
+
 	public static void addUniforms(UniformHolder uniforms) {
 		uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "cubism_active", () -> CubeSky.active() && CubeSky.celestial() != null ? 1 : 0);
 		uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "cubism_interplanetary", () -> CubeSky.interplanetary() ? 1 : 0);
+		uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "cubism_dhActive", () -> SeamClient.layout != null && !CubeSky.interplanetary() ? 1 : 0);
+		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cubism_dhLimit", () -> SeamClient.layout != null ? (float) (SeamClient.layout.radius + SeamClient.layout.openHeight) : 0.0F);
 		uniforms.uniform3f(UniformUpdateFrequency.PER_FRAME, "cubism_sunPosition", () -> {
 			Matrix3f celestial = CubeSky.celestial();
 			Vector3f sun = celestial == null ? new Vector3f(0.0F, 100.0F, 0.0F) : celestial.getColumn(1, new Vector3f()).mul(100.0F);
@@ -1090,11 +1125,11 @@ public final class CubeShaderPatch {
 		});
 		uniforms.uniform3f(UniformUpdateFrequency.PER_FRAME, "cubism_upPosition",
 			() -> new Matrix4f(CapturedRenderingState.INSTANCE.getGbufferModelView()).transformDirection(new Vector3f(CubeSky.surfaceUp())));
-		uniforms.uniformMatrix(UniformUpdateFrequency.PER_FRAME, "cubism_cubeFromFeet", CubeSky::cubeFromFeet);
+		uniforms.uniformMatrix(UniformUpdateFrequency.PER_FRAME, "cubism_cubeFromFeet", CubeShaderPatch::cubeFromFeet);
 		uniforms.uniformMatrix(UniformUpdateFrequency.PER_FRAME, "cubism_cubeFromView", () -> {
 			// View to feet is the transpose of the rotation of the model view. Its translation is only view bobbing.
 			Matrix4f feetFromView = new Matrix4f().set3x3(new Matrix4f(CapturedRenderingState.INSTANCE.getGbufferModelView())).transpose3x3();
-			return new Matrix4f(CubeSky.cubeFromFeet()).mul(feetFromView);
+			return new Matrix4f(cubeFromFeet()).mul(feetFromView);
 		});
 		uniforms.uniformMatrix(UniformUpdateFrequency.PER_FRAME, "cubism_celestialFrameMat4", () -> {
 			// Rows: the side, the axis and the sun, so that y is the pole of the sky.

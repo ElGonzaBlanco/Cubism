@@ -1,6 +1,7 @@
 package dev.cubism.compat.sable;
 
 import dev.cubism.CubismMod;
+import dev.cubism.cube.CubeGravity;
 import dev.cubism.cube.SeamLayout;
 import dev.cubism.gravity.GravityEntityAccess;
 import dev.cubism.network.CubeNetworking;
@@ -781,13 +782,56 @@ public final class SeamSubLevels {
 		}
 	}
 
-	/** Unit-scale planetary gravity vector at {@code (x, y, z)} in its region frame, or null when weightless. */
+	/** Tight edge/corner turn radius for contraptions so faces stay straight -Y almost all the way to the seam. */
+	private static final double CONTRAPTION_TURN_RADIUS = 6.0;
+
+	/** Planetary gravity vector (full strength up to build limit, fading smoothly to 0 at exosphere), or null when weightless. */
 	public static @Nullable Vec3 planetaryGravityDirection(SeamLayout layout, double x, double y, double z) {
-		if (layout.inSpace(Mth.floor(x), Mth.floor(z))) {
-			Vec3 p = layout.cubeOffset(SeamLayout.SPACE, x, y, z);
-			return layout.gravity.spacePull(p.x, p.y, p.z);
+		int bx = Mth.floor(x);
+		int bz = Mth.floor(z);
+		if (layout.inSpace(bx, bz)) {
+			return contraptionSpacePull(layout, layout.cubeOffset(SeamLayout.SPACE, x, y, z));
 		}
-		Vec3 pull = layout.gravity.airGravity(x, y, z);
+		int region = layout.hasSpace() ? layout.regionAt(bx, bz) : -1;
+		if (region >= 0) {
+			Vec3 p = layout.cubeOffset(region, x, y, z);
+			if (Math.max(Math.abs(p.x), Math.max(Math.abs(p.y), Math.abs(p.z))) > layout.stratosphereTop()) {
+				Vec3 pull = contraptionSpacePull(layout, p);
+				if (pull == null) {
+					return null;
+				}
+				int[] m = layout.rotation(region);
+				return new Vec3(
+					m[0] * pull.x + m[3] * pull.y + m[6] * pull.z,
+					m[1] * pull.x + m[4] * pull.y + m[7] * pull.z,
+					m[2] * pull.x + m[5] * pull.y + m[8] * pull.z
+				);
+			}
+		}
+		Vec3 pull = layout.gravity.airGravity(x, y, z, CONTRAPTION_TURN_RADIUS);
 		return pull != null ? pull : new Vec3(0.0, -1.0, 0.0);
+	}
+
+	private static @Nullable Vec3 contraptionSpacePull(SeamLayout layout, Vec3 p) {
+		Vec3 pull = layout.gravity.spacePull(p.x, p.y, p.z, CONTRAPTION_TURN_RADIUS);
+		if (pull == null) {
+			return null;
+		}
+		double top = layout.stratosphereTop();
+		double level = Math.max(Math.abs(p.x), Math.max(Math.abs(p.y), Math.abs(p.z)));
+		if (level <= top) {
+			return pull;
+		}
+		double end = layout.gravity.exosphereRadius() + CubeGravity.EXOSPHERE_FADE;
+		if (end <= top) {
+			return pull;
+		}
+		double t = Mth.clamp((level - top) / (end - top), 0.0, 1.0);
+		double fade = 1.0 - t * t * (3.0 - 2.0 * t);
+		if (fade <= 0.0) {
+			return null;
+		}
+		double len = pull.length();
+		return len < 1.0E-12 ? null : pull.scale(fade / len);
 	}
 }

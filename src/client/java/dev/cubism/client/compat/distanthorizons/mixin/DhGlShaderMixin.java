@@ -22,7 +22,7 @@ public abstract class DhGlShaderMixin {
 		    if (uCubismActive != 0) {
 		        vec3 cubismRel = vertexWorldPos - uCubismFaceOrigin;
 		        if (max(abs(cubismRel.x), max(abs(cubismRel.y), abs(cubismRel.z))) > uCubismCore
-		            || cubismRel.y < max(abs(cubismRel.x), abs(cubismRel.z)) - 0.5) {
+		            || cubismRel.y < max(abs(cubismRel.x), abs(cubismRel.z))) {
 		            discard;
 		        }
 		    }

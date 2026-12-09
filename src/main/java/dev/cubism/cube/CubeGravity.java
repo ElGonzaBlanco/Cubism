@@ -18,7 +18,7 @@ public final class CubeGravity {
 	/** Blocks between the box corners of the storage top and the exosphere, so the sphere holds the whole box. */
 	private static final double EXOSPHERE_CORNER_GAP = 20.0;
 	/** Blocks past the exosphere over which the pull fades out, with a smoothstep, so weightlessness comes on slowly. */
-	private static final double EXOSPHERE_FADE = 120.0;
+	public static final double EXOSPHERE_FADE = 120.0;
 	/** The smallest radius of the turn over an edge, so that a sharp edge still turns the pull and the view smoothly. */
 	public static final int MIN_TURN_RADIUS = 12;
 
