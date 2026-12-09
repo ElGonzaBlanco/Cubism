@@ -44,6 +44,7 @@ public final class CubeSky {
 
 	private static @Nullable ShaderInstance airShader;
 	private static @Nullable ShaderInstance atmosphereShader;
+	private static @Nullable ShaderInstance planetCloudsShader;
 	private static @Nullable VertexBuffer box;
 	private static @Nullable DynamicTexture table;
 	private static boolean active;
@@ -77,6 +78,7 @@ public final class CubeSky {
 			try {
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "air"), DefaultVertexFormat.POSITION), shader -> airShader = shader);
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "atmosphere"), DefaultVertexFormat.POSITION), shader -> atmosphereShader = shader);
+				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "planet_clouds"), DefaultVertexFormat.POSITION), shader -> planetCloudsShader = shader);
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "planet"), DefaultVertexFormat.POSITION_COLOR), shader -> PlanetView.shader = shader);
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "clouds"), DefaultVertexFormat.POSITION_COLOR), shader -> CubeClouds.shader = shader);
 			} catch (java.io.IOException e) {
@@ -343,11 +345,13 @@ public final class CubeSky {
 		VertexBuffer vertices = ensureBox();
 		RenderSystem.disableCull();
 		RenderSystem.disableBlend();
+		RenderSystem.depthMask(false);
 		RenderSystem.setShaderColor(0.0F, 0.0F, 0.0F, 1.0F);
 		vertices.bind();
 		vertices.drawWithShader(modelView, projection, shader);
 		VertexBuffer.unbind();
 		RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+		RenderSystem.depthMask(true);
 		RenderSystem.enableCull();
 	}
 
@@ -367,6 +371,21 @@ public final class CubeSky {
 			SUN.set(0.0F, 1.0F, 0.0F);
 		}
 		TILT.identity();
+		dev.cubism.space.PlanetRegistry.PlanetEntry closest = dev.cubism.space.PlanetRegistry.closest(camera.x, camera.y, camera.z, true);
+		if (closest != null) {
+			SeamLayout planetLayout = SeamLayout.ofClient(closest.dimension());
+			radius = closest.radius();
+			core = planetLayout != null ? planetLayout.radius - planetLayout.edgeRounding() : closest.radius() - closest.edgeRounding();
+			centerY = planetLayout != null ? planetLayout.centerY : (float) closest.centerY();
+			FRAME.identity();
+			FRAME.setColumn(3, new Vector4f(
+				(float) (camera.x - closest.centerX()),
+				(float) (camera.y - closest.centerY()),
+				(float) (camera.z - closest.centerZ()),
+				0.0F
+			));
+			CUBE_FROM_FEET.set(FRAME).m33(1.0F);
+		}
 	}
 
 	/** Draws the air over the space and stars. */
@@ -435,6 +454,9 @@ public final class CubeSky {
 				float edgeSize = planetLayout.edgeRounding();
 				drawPlanetAtmosphere(modelView, projection, coreSize, edgeSize, planet.atmosphereColor(), planet.atmosphereStrength());
 				drawPlanetFaces(modelView, projection, shader, faces, planetLayout, coreSize, edgeSize, planet.atmosphereColor(), planet.atmosphereStrength());
+				if (planet.hasClouds()) {
+					drawPlanetClouds(modelView, projection, coreSize, edgeSize, planet.atmosphereColor(), planet.atmosphereStrength());
+				}
 			}
 			return;
 		}
@@ -451,10 +473,25 @@ public final class CubeSky {
 		float edgeSize = layout.edgeRounding();
 		drawPlanetAtmosphere(modelView, projection, coreSize, edgeSize, atmoColor, atmoStrength);
 		drawPlanetFaces(modelView, projection, shader, faces, layout, coreSize, edgeSize, atmoColor, atmoStrength);
+		if (entry == null || entry.hasClouds()) {
+			drawPlanetClouds(modelView, projection, coreSize, edgeSize, atmoColor, atmoStrength);
+		}
 	}
 
 	private static void drawPlanetAtmosphere(Matrix4f modelView, Matrix4f projection, float coreSize, float edgeSize, int atmoColor, float atmoStrength) {
-		ShaderInstance shader = atmosphereShader;
+		drawPlanetBoxShader(atmosphereShader, modelView, projection, coreSize, edgeSize, planetSkyEnd, atmoColor, atmoStrength);
+	}
+
+	private static void drawPlanetClouds(Matrix4f modelView, Matrix4f projection, float coreSize, float edgeSize, int atmoColor, float atmoStrength) {
+		ClientLevel level = Minecraft.getInstance().level;
+		float drift = level == null ? 0.0F : (float) ((level.getGameTime() % 240000L) * 0.0025);
+		drawPlanetBoxShader(planetCloudsShader, modelView, projection, coreSize, edgeSize, drift, atmoColor, atmoStrength);
+	}
+
+	private static void drawPlanetBoxShader(
+		@Nullable ShaderInstance shader, Matrix4f modelView, Matrix4f projection,
+		float coreSize, float edgeSize, float wParam, int atmoColor, float atmoStrength
+	) {
 		if (shader == null || atmoStrength <= 0.0F) {
 			return;
 		}
@@ -466,7 +503,7 @@ public final class CubeSky {
 			GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA
 		);
 		RenderSystem.depthMask(false);
-		RenderSystem.setShaderColor(coreSize, edgeSize, orbit, planetSkyEnd);
+		RenderSystem.setShaderColor(coreSize, edgeSize, orbit, wParam);
 		RenderSystem.setTextureMatrix(FRAME);
 		Uniform modelOffset = shader.getUniform("ModelOffset");
 		if (modelOffset != null) {
@@ -519,7 +556,8 @@ public final class CubeSky {
 
 		RenderSystem.enableDepthTest();
 		RenderSystem.enableCull();
-		RenderSystem.depthMask(false);
+		RenderSystem.depthMask(true);
+		RenderSystem.clear(org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
 		RenderSystem.enableBlend();
 		RenderSystem.defaultBlendFunc();
 		RenderSystem.setShaderColor(coreSize, edgeSize, orbit, planetSkyEnd);
@@ -542,7 +580,7 @@ public final class CubeSky {
 		if (SeamClient.IRIS) {
 			dev.cubism.client.compat.iris.IrisLink.allowCustomSkyShader();
 		}
-		RenderSystem.depthMask(false);
+		RenderSystem.depthMask(true);
 		try {
 			for (int face : order) {
 				VertexBuffer vb = faces[face];
@@ -556,6 +594,8 @@ public final class CubeSky {
 			VertexBuffer.unbind();
 			RenderSystem.resetTextureMatrix();
 			RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+			RenderSystem.depthMask(true);
+			RenderSystem.clear(org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
 			RenderSystem.depthMask(false);
 		}
 	}

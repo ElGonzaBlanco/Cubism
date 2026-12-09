@@ -399,6 +399,7 @@ public final class CubeShaderPatch {
 		    #ifdef CUBISM_PLANET
 		        if (cubismSpace() > 0.0) maxT = min(maxT, cubismPlanetHit(cam, dir, maxT));
 		    #endif
+		    if (cubism_interplanetary != 0) return vec3(0.0);
 
 		    float t = cubismAuroraEntry(cam, dir, 0.0, maxT);
 		    if (t < 0.0) return vec3(0.0);

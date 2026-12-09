@@ -14,8 +14,10 @@ out vec3 cubePosition;
 
 void main() {
     vec3 direction = transpose(mat3(TextureMat)) * (Position - TextureMat[3].xyz);
-    // The pass has no depth, so each vertex goes to a fixed distance along its view ray. The picture on the screen is the same.
-    gl_Position = ProjMat * ModelViewMat * vec4(normalize(direction) * 40.0, 1.0);
+    float dist = max(1e-3, length(direction));
+    float camDist = max(1.0, length(TextureMat[3].xyz));
+    float depth = 20.0 * clamp(dist / camDist, 0.5, 1.5);
+    gl_Position = ProjMat * ModelViewMat * vec4((direction / dist) * depth, 1.0);
     vertexColor = Color;
     cubePosition = Position;
 }

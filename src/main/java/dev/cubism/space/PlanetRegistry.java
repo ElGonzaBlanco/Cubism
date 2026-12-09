@@ -127,7 +127,7 @@ public final class PlanetRegistry {
 			}
 			SERVER_PLANETS.put(dim, new PlanetEntry(
 				dim, cx, cy, cz, layout.radius, layout.edgeRounding(),
-				exitRadius, entryRadius, atmoColor, atmoStrength, layout.nether, !layout.nether
+				exitRadius, entryRadius, atmoColor, atmoStrength, layout.nether, atmoStrength > 0.0F
 			));
 		}
 	}

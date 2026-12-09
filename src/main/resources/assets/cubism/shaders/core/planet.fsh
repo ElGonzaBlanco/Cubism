@@ -16,16 +16,16 @@ void main() {
     float inner = max(0.0, ColorModulator.x);
     vec3 excess = cubePosition - clamp(cubePosition, -inner, inner);
     float excessLen = length(excess);
-    vec3 normal = excessLen > 0.0 ? excess / excessLen : normalize(cubePosition + vec3(0.0, 1e-4, 0.0));
+    vec3 a = abs(cubePosition);
+    vec3 faceAxis = a.x >= a.y && a.x >= a.z
+        ? vec3(sign(cubePosition.x), 0.0, 0.0)
+        : (a.y >= a.z ? vec3(0.0, sign(cubePosition.y), 0.0) : vec3(0.0, 0.0, sign(cubePosition.z)));
+    vec3 normal = excessLen > 1e-4 ? excess / excessLen : faceAxis;
     // The day and night of the planet follow the smooth normal. The normal of the face under the pixel, from the
     // slope of the position on the screen, shades the walls and tops of the columns against the sun. Culling leaves
     // only faces toward the camera, so the normal is turned toward it.
     vec3 view = normalize(cubePosition - TextureMat[3].xyz);
-    vec3 faceNormal = normalize(cross(dFdx(cubePosition), dFdy(cubePosition)));
-    faceNormal *= -sign(dot(faceNormal, view));
-    float planetDay = smoothstep(-0.15, 0.35, dot(normal, ModelOffset));
-    float faceDay = smoothstep(-0.15, 0.35, dot(faceNormal, ModelOffset));
-    float day = planetDay * (0.4 + 0.6 * faceDay);
+    float day = smoothstep(-0.15, 0.35, dot(normal, ModelOffset));
     // The night side keeps a dim blue, as under starlight.
     vec3 color = vertexColor.rgb * mix(vec3(0.07, 0.09, 0.16), vec3(1.0), day);
     // A thin haze of air over the disc, thicker toward the rim, only on the day side.
