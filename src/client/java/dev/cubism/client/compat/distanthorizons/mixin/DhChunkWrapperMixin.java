@@ -74,7 +74,7 @@ public abstract class DhChunkWrapperMixin {
 			return BlockStateWrapper_neoforge.AIR;
 		}
 		int ox = layout.offsetX(layout.faceIndexAt(x));
-		int limit = layout.radius + 32;
+		int limit = layout.radius + layout.openHeight;
 		int lx = x - ox;
 		if (Math.abs(lx) > limit || Math.abs(z) > limit) {
 			return BlockStateWrapper_neoforge.AIR;

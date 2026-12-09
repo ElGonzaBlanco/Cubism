@@ -358,6 +358,30 @@ public final class SeamSubLevels {
 		return false;
 	}
 
+	private static void remapPlotSections(net.minecraft.nbt.CompoundTag plotTag, ServerLevel srcLevel, ServerLevel dstLevel) {
+		int shift = srcLevel.getMinSection() - dstLevel.getMinSection();
+		int dstSecCount = dstLevel.getSectionsCount();
+		if (shift == 0 && srcLevel.getSectionsCount() == dstSecCount) {
+			return;
+		}
+		net.minecraft.nbt.CompoundTag chunksTag = plotTag.getCompound("chunks");
+		for (String chunkKey : chunksTag.getAllKeys()) {
+			net.minecraft.nbt.CompoundTag chunkTag = chunksTag.getCompound(chunkKey);
+			if (!chunkTag.contains("sections")) {
+				continue;
+			}
+			net.minecraft.nbt.CompoundTag oldSections = chunkTag.getCompound("sections");
+			net.minecraft.nbt.CompoundTag newSections = new net.minecraft.nbt.CompoundTag();
+			for (String secKey : oldSections.getAllKeys()) {
+				int newIdx = Integer.parseInt(secKey) + shift;
+				if (newIdx >= 0 && newIdx < dstSecCount) {
+					newSections.put(String.valueOf(newIdx), oldSections.getCompound(secKey).copy());
+				}
+			}
+			chunkTag.put("sections", newSections);
+		}
+	}
+
 	private record SubLevelSnapshot(
 		ServerSubLevel oldSub, SubLevelData data, Pose3d pose, Vector3d linVel, Vector3d angVel
 	) {}
@@ -543,6 +567,7 @@ public final class SeamSubLevels {
 			Vector3d angVel = srcPipeline.getAngularVelocity(sub, new Vector3d());
 			SubLevelData raw = SubLevelSerializer.toData(sub, List.of());
 			net.minecraft.nbt.CompoundTag fullTag = raw.fullTag().copy();
+			remapPlotSections(fullTag.getCompound("plot"), srcLevel, dstLevel);
 			fullTag.put("pose", SableNBTUtils.writePose3d(newPose));
 			fullTag.put("linear_velocity", SableNBTUtils.writeVector3d(linVel));
 			fullTag.put("angular_velocity", SableNBTUtils.writeVector3d(angVel));

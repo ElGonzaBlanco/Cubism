@@ -34,7 +34,7 @@ public abstract class DhChunkGeneratorMixin {
 		if (layout == null) {
 			return;
 		}
-		int limit = layout.radius + 32;
+		int limit = layout.radius + layout.openHeight;
 		int bMinZ = minZ << 4;
 		int bMaxZ = ((minZ + chunkDataSize) << 4) - 1;
 		if (bMaxZ < -limit || bMinZ > limit) {

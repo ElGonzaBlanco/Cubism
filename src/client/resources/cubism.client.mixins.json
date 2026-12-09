@@ -10,6 +10,7 @@
 		"gui.LevelLoadingScreenAccessor",
 		"gui.LevelLoadingScreenMixin",
 		"gui.PresetEditorMixin",
+		"gui.ReceivingLevelScreenMixin",
 		"gui.WorldTabMixin",
 		"navigation.ClientSuggestionProviderMixin",
 		"navigation.CompassAngleStateMixin",

@@ -1,6 +1,6 @@
 #version 150
 
-// ColorModulator.x is the cube radius and z how far the camera is into orbit. ModelOffset is the direction toward the sun.
+// ColorModulator.x is the core half-size, y is the edge rounding, and z is how far the camera is into orbit. ModelOffset is the direction toward the sun.
 // TextureMat column 3 is the camera position in the cube frame.
 uniform mat4 TextureMat;
 uniform vec4 ColorModulator;
@@ -12,11 +12,8 @@ in vec3 cubePosition;
 
 out vec4 fragColor;
 
-// The rounded edges of the cube surface have this radius, as in CubeTime.
-const float EDGE = 32.0;
-
 void main() {
-    float inner = ColorModulator.x - EDGE;
+    float inner = max(0.0, ColorModulator.x);
     vec3 excess = cubePosition - clamp(cubePosition, -inner, inner);
     float excessLen = length(excess);
     vec3 normal = excessLen > 0.0 ? excess / excessLen : normalize(cubePosition + vec3(0.0, 1e-4, 0.0));

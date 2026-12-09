@@ -345,7 +345,7 @@ public final class PlanetView {
 			double ny = this.layout.radius - this.core;
 			double nz = v - qz;
 			double length = Math.sqrt(nx * nx + ny * ny + nz * nz);
-			double out = this.rounding + height;
+			double out = Math.max(0.0, this.rounding + height);
 			double scale = length > 0.0 ? out / length : 0.0;
 			double x = qx + nx * scale;
 			double y = this.core + ny * scale;

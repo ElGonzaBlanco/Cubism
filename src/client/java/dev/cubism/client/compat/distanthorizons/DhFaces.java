@@ -220,7 +220,7 @@ public final class DhFaces {
 		int sx = DhSectionPos.getMinCornerBlockX(pos);
 		int sz = DhSectionPos.getMinCornerBlockZ(pos);
 		int w = DhSectionPos.getBlockWidth(pos);
-		int limit = layout.radius + 32;
+		int limit = layout.radius + layout.openHeight;
 		if (sz + w <= -limit || sz >= limit) {
 			return;
 		}
@@ -288,7 +288,7 @@ public final class DhFaces {
 			sections.clear();
 			return;
 		}
-		int half = layout.radius + 32;
+		int half = layout.radius + layout.openHeight;
 		int minX = layout.offsetX(face) - half;
 		int maxX = layout.offsetX(face) + half;
 		int minZ = -half;

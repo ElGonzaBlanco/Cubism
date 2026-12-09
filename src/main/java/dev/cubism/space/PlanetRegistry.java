@@ -39,7 +39,8 @@ public final class PlanetRegistry {
 		double entryRadius,
 		int atmosphereColor,
 		float atmosphereStrength,
-		boolean nether
+		boolean nether,
+		boolean hasClouds
 	) {
 		public static final StreamCodec<ByteBuf, PlanetEntry> CODEC = new StreamCodec<>() {
 			@Override
@@ -49,7 +50,7 @@ public final class PlanetRegistry {
 					buf.readDouble(), buf.readDouble(), buf.readDouble(),
 					ByteBufCodecs.VAR_INT.decode(buf), ByteBufCodecs.VAR_INT.decode(buf),
 					buf.readDouble(), buf.readDouble(),
-					buf.readInt(), buf.readFloat(), buf.readBoolean()
+					buf.readInt(), buf.readFloat(), buf.readBoolean(), buf.readBoolean()
 				);
 			}
 
@@ -66,6 +67,7 @@ public final class PlanetRegistry {
 				buf.writeInt(entry.atmosphereColor());
 				buf.writeFloat(entry.atmosphereStrength());
 				buf.writeBoolean(entry.nether());
+				buf.writeBoolean(entry.hasClouds());
 			}
 		};
 
@@ -125,7 +127,7 @@ public final class PlanetRegistry {
 			}
 			SERVER_PLANETS.put(dim, new PlanetEntry(
 				dim, cx, cy, cz, layout.radius, layout.edgeRounding(),
-				exitRadius, entryRadius, atmoColor, atmoStrength, layout.nether
+				exitRadius, entryRadius, atmoColor, atmoStrength, layout.nether, !layout.nether
 			));
 		}
 	}

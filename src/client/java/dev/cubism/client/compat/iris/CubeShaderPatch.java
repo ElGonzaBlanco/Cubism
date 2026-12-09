@@ -113,6 +113,7 @@ public final class CubeShaderPatch {
 		#define CUBISM
 		#ifndef VOXY_PATCH
 		    uniform int cubism_active;
+		    uniform int cubism_interplanetary;
 		    uniform vec3 cubism_sunPosition;
 		    uniform vec3 cubism_upPosition;
 		    uniform mat4 cubism_cubeFromFeet;
@@ -1015,6 +1016,7 @@ public final class CubeShaderPatch {
 				    // The planet mesh, which draws from orbit where the terrain does not, writes no depth. The march stops at it.
 				    float cubismStop = distanceThreshold;
 				    if (cubism_active != 0) {
+				        if (cubism_interplanetary != 0) return vec4(0.0);
 				        nPlayerPos = normalize(mat3(cubism_cubeFromFeet) * nPlayerPos);
 				        #ifdef CUBISM_PLANET
 				            if (cubismSpace() > 0.0) cubismStop = cubismPlanetHit(cameraPos, nPlayerPos, distanceThreshold);
@@ -1079,6 +1081,7 @@ public final class CubeShaderPatch {
 
 	public static void addUniforms(UniformHolder uniforms) {
 		uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "cubism_active", () -> CubeSky.active() && CubeSky.celestial() != null ? 1 : 0);
+		uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "cubism_interplanetary", () -> CubeSky.interplanetary() ? 1 : 0);
 		uniforms.uniform3f(UniformUpdateFrequency.PER_FRAME, "cubism_sunPosition", () -> {
 			Matrix3f celestial = CubeSky.celestial();
 			Vector3f sun = celestial == null ? new Vector3f(0.0F, 100.0F, 0.0F) : celestial.getColumn(1, new Vector3f()).mul(100.0F);

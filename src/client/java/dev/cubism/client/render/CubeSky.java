@@ -43,6 +43,7 @@ public final class CubeSky {
 	private static final int TABLE_SIZE = 96;
 
 	private static @Nullable ShaderInstance airShader;
+	private static @Nullable ShaderInstance atmosphereShader;
 	private static @Nullable VertexBuffer box;
 	private static @Nullable DynamicTexture table;
 	private static boolean active;
@@ -75,6 +76,7 @@ public final class CubeSky {
 		modEventBus.addListener((RegisterShadersEvent event) -> {
 			try {
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "air"), DefaultVertexFormat.POSITION), shader -> airShader = shader);
+				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "atmosphere"), DefaultVertexFormat.POSITION), shader -> atmosphereShader = shader);
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "planet"), DefaultVertexFormat.POSITION_COLOR), shader -> PlanetView.shader = shader);
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "clouds"), DefaultVertexFormat.POSITION_COLOR), shader -> CubeClouds.shader = shader);
 			} catch (java.io.IOException e) {
@@ -400,6 +402,10 @@ public final class CubeSky {
 		RenderSystem.enableCull();
 	}
 
+	public static boolean interplanetary() {
+		return interplanetary;
+	}
+
 	/** Draws the coarse planet(s) over the stars, when in orbit or {@code cubism:space}. */
 	public static void renderPlanet(Matrix4f modelView, Matrix4f projection) {
 		ShaderInstance shader = PlanetView.shader;
@@ -425,7 +431,10 @@ public final class CubeSky {
 					(float) (INTERPLANETARY_CAM.z - planet.centerZ()),
 					0.0F
 				));
-				drawPlanetFaces(modelView, projection, shader, faces, planetLayout, planet.radius(), planet.atmosphereColor(), planet.atmosphereStrength());
+				float coreSize = planetLayout.radius - planetLayout.edgeRounding();
+				float edgeSize = planetLayout.edgeRounding();
+				drawPlanetAtmosphere(modelView, projection, coreSize, edgeSize, planet.atmosphereColor(), planet.atmosphereStrength());
+				drawPlanetFaces(modelView, projection, shader, faces, planetLayout, coreSize, edgeSize, planet.atmosphereColor(), planet.atmosphereStrength());
 			}
 			return;
 		}
@@ -438,12 +447,62 @@ public final class CubeSky {
 		dev.cubism.space.PlanetRegistry.PlanetEntry entry = level == null ? null : dev.cubism.space.PlanetRegistry.byDimension(level.dimension(), true);
 		int atmoColor = entry != null ? entry.atmosphereColor() : 0x73A6FF;
 		float atmoStrength = entry != null ? entry.atmosphereStrength() : 0.60F;
-		drawPlanetFaces(modelView, projection, shader, faces, layout, radius, atmoColor, atmoStrength);
+		float coreSize = layout.radius - layout.edgeRounding();
+		float edgeSize = layout.edgeRounding();
+		drawPlanetAtmosphere(modelView, projection, coreSize, edgeSize, atmoColor, atmoStrength);
+		drawPlanetFaces(modelView, projection, shader, faces, layout, coreSize, edgeSize, atmoColor, atmoStrength);
+	}
+
+	private static void drawPlanetAtmosphere(Matrix4f modelView, Matrix4f projection, float coreSize, float edgeSize, int atmoColor, float atmoStrength) {
+		ShaderInstance shader = atmosphereShader;
+		if (shader == null || atmoStrength <= 0.0F) {
+			return;
+		}
+		VertexBuffer vertices = ensureBox();
+		RenderSystem.disableCull();
+		RenderSystem.enableBlend();
+		RenderSystem.blendFuncSeparate(
+			GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA,
+			GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA
+		);
+		RenderSystem.depthMask(false);
+		RenderSystem.setShaderColor(coreSize, edgeSize, orbit, planetSkyEnd);
+		RenderSystem.setTextureMatrix(FRAME);
+		Uniform modelOffset = shader.getUniform("ModelOffset");
+		if (modelOffset != null) {
+			modelOffset.set(SUN);
+		}
+		Uniform atmosphereUniform = shader.getUniform("AtmosphereColor");
+		if (atmosphereUniform != null) {
+			atmosphereUniform.set(
+				((atmoColor >> 16) & 0xFF) / 255.0F,
+				((atmoColor >> 8) & 0xFF) / 255.0F,
+				(atmoColor & 0xFF) / 255.0F,
+				atmoStrength
+			);
+		}
+		shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, modelView, projection, Minecraft.getInstance().getWindow());
+		shader.apply();
+		if (SeamClient.IRIS) {
+			dev.cubism.client.compat.iris.IrisLink.allowCustomSkyShader();
+		}
+		RenderSystem.depthMask(false);
+		try {
+			vertices.bind();
+			vertices.draw();
+		} finally {
+			shader.clear();
+			VertexBuffer.unbind();
+			RenderSystem.resetTextureMatrix();
+			RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+			RenderSystem.defaultBlendFunc();
+			RenderSystem.enableCull();
+		}
 	}
 
 	private static void drawPlanetFaces(
 		Matrix4f modelView, Matrix4f projection, ShaderInstance shader,
-		@Nullable VertexBuffer[] faces, SeamLayout layout, float planetRadius, int atmoColor, float atmoStrength
+		@Nullable VertexBuffer[] faces, SeamLayout layout, float coreSize, float edgeSize, int atmoColor, float atmoStrength
 	) {
 		Vector3f camera = FRAME.getTranslation(new Vector3f());
 		Integer[] order = new Integer[SeamLayout.FACES.length];
@@ -463,7 +522,7 @@ public final class CubeSky {
 		RenderSystem.depthMask(false);
 		RenderSystem.enableBlend();
 		RenderSystem.defaultBlendFunc();
-		RenderSystem.setShaderColor(planetRadius, starMax, orbit, planetSkyEnd);
+		RenderSystem.setShaderColor(coreSize, edgeSize, orbit, planetSkyEnd);
 		RenderSystem.setTextureMatrix(FRAME);
 		Uniform modelOffset = shader.getUniform("ModelOffset");
 		if (modelOffset != null) {
@@ -478,15 +537,22 @@ public final class CubeSky {
 				atmoStrength
 			);
 		}
+		shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, modelView, projection, Minecraft.getInstance().getWindow());
+		shader.apply();
+		if (SeamClient.IRIS) {
+			dev.cubism.client.compat.iris.IrisLink.allowCustomSkyShader();
+		}
+		RenderSystem.depthMask(false);
 		try {
 			for (int face : order) {
 				VertexBuffer vb = faces[face];
 				if (vb != null && !vb.isInvalid()) {
 					vb.bind();
-					vb.drawWithShader(modelView, projection, shader);
+					vb.draw();
 				}
 			}
 		} finally {
+			shader.clear();
 			VertexBuffer.unbind();
 			RenderSystem.resetTextureMatrix();
 			RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
