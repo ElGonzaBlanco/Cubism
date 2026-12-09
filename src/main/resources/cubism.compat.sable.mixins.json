@@ -14,6 +14,7 @@
 		"SablePlayerEdgeMixin",
 		"SablePlayerListMixin",
 		"SableReachMixin",
+		"SableChunkMapMixin",
 		"SableServerGamePacketMixin",
 		"SableServerPlayerMixin",
 		"ServerSubLevelMixin",
