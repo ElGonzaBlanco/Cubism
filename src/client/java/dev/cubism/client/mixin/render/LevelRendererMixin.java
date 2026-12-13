@@ -243,7 +243,8 @@ public abstract class LevelRendererMixin {
 	) {
 		boolean prepared = this.cubism$skyPrepared;
 		this.cubism$skyPrepared = false;
-		if (isFoggy || camera.getFluidInCamera() == FogType.POWDER_SNOW || camera.getFluidInCamera() == FogType.LAVA || this.doesMobEffectBlockSky(camera)) {
+		if ((isFoggy && CubeSky.orbit() <= 0.0F && this.level != null && this.level.effects().skyType() == DimensionSpecialEffects.SkyType.NORMAL)
+			|| camera.getFluidInCamera() == FogType.POWDER_SNOW || camera.getFluidInCamera() == FogType.LAVA || this.doesMobEffectBlockSky(camera)) {
 			cubism$celestial = null;
 			CubeSky.setCelestial(null);
 			return;
@@ -257,7 +258,7 @@ public abstract class LevelRendererMixin {
 	private void cubism$updateSky(Camera camera, float partialTicks) {
 		cubism$celestial = null;
 		CubeSky.setCelestial(null);
-		if (this.level == null || this.level.effects().skyType() != DimensionSpecialEffects.SkyType.NORMAL) {
+		if (this.level == null) {
 			CubeSky.reset();
 			return;
 		}
@@ -296,23 +297,46 @@ public abstract class LevelRendererMixin {
 			return;
 		}
 		CubeSky.renderSpace(modelView, projection);
-		if (this.starBuffer != null) {
-			FogRenderer.setupNoFog();
-			RenderSystem.enableBlend();
-			RenderSystem.blendFuncSeparate(
-				GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE,
-				GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO
-			);
-			float sb = CubeSky.starMax();
-			RenderSystem.setShaderColor(sb, sb, sb, sb);
-			Matrix4f starMat = new Matrix4f(modelView).mul(new Matrix4f().rotate(new Quaternionf().setFromNormalized(cubism$celestial)));
-			this.starBuffer.bind();
-			this.starBuffer.drawWithShader(starMat, projection, GameRenderer.getPositionShader());
-			VertexBuffer.unbind();
-			RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-			setupFog.run();
-		}
+		this.cubism$drawStars(modelView, projection, CubeSky.starMax(), setupFog);
 		CubeSky.renderAir(modelView, projection);
+	}
+
+	@Unique
+	private void cubism$drawStars(Matrix4f modelView, Matrix4f projection, float brightness, Runnable setupFog) {
+		if (this.starBuffer == null || cubism$celestial == null || brightness <= 0.0F) {
+			return;
+		}
+		FogRenderer.setupNoFog();
+		RenderSystem.enableBlend();
+		RenderSystem.blendFuncSeparate(
+			GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE,
+			GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO
+		);
+		RenderSystem.setShaderColor(brightness, brightness, brightness, brightness);
+		Matrix4f starMat = new Matrix4f(modelView).mul(new Matrix4f().rotate(new Quaternionf().setFromNormalized(cubism$celestial)));
+		this.starBuffer.bind();
+		this.starBuffer.drawWithShader(starMat, projection, GameRenderer.getPositionShader());
+		VertexBuffer.unbind();
+		RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+		RenderSystem.disableBlend();
+		RenderSystem.defaultBlendFunc();
+		setupFog.run();
+	}
+
+	@Inject(method = "renderSky", at = @At("RETURN"))
+	private void cubism$renderNonNormalSpace(
+		Matrix4f frustumMatrix, Matrix4f projectionMatrix, float partialTicks, Camera camera, boolean isFoggy, Runnable setupFog, CallbackInfo ci
+	) {
+		if (this.level == null || (this.level.effects().skyType() == DimensionSpecialEffects.SkyType.NORMAL && !isFoggy)) {
+			return;
+		}
+		if (cubism$celestial == null || !CubeSky.active() || CubeSky.orbit() <= 0.0F) {
+			return;
+		}
+		float orbit = CubeSky.orbit();
+		CubeSky.renderSpace(frustumMatrix, projectionMatrix, orbit);
+		this.cubism$drawStars(frustumMatrix, projectionMatrix, orbit, setupFog);
+		CubeSky.renderPlanet(frustumMatrix, projectionMatrix);
 	}
 
 	@WrapOperation(

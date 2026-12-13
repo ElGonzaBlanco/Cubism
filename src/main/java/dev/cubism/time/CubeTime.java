@@ -113,9 +113,10 @@ public final class CubeTime {
 		return Math.floorMod(-(clockTicks + offsetTicks(layout, pos.x, pos.y, pos.z)), DAY_TICKS);
 	}
 
-	/** Initializes {@link State} on the level if it uses a cube overworld dimension type. */
+	/** Initializes {@link State} on the level if it uses a cube overworld or sky-lit non-fixed-time dimension type. */
 	public static void init(Level level) {
-		if (CubismMod.isCubeOverworld(level.dimensionTypeRegistration())) {
+		if (CubismMod.isCubeOverworld(level.dimensionTypeRegistration())
+			|| (level.dimensionType().hasSkyLight() && !level.dimensionType().hasFixedTime())) {
 			((CubeTimeLevel) level).cubism$setCubeTime(new State(level));
 		}
 	}

@@ -36,9 +36,19 @@ public abstract class FogRendererMixin {
 	private static void cubism$noFogInOrbit(Camera camera, FogRenderer.FogMode fogMode, float farPlaneDistance, boolean shouldCreateFog, float partialTick, CallbackInfo ci) {
 		float clear = Math.max(Math.min(2.0F * CubeSky.orbit(), 1.0F), CubeSky.fogClear());
 		if (clear > 0.0F && CubeSky.active()) {
+			if (clear >= 1.0F) {
+				RenderSystem.setShaderFogStart(FAR_FOG);
+				RenderSystem.setShaderFogEnd(FAR_FOG * 2.0F);
+				return;
+			}
 			float reach = 1.0F / Math.max(1.0F - clear, 1.0E-5F);
-			RenderSystem.setShaderFogStart(Math.min(RenderSystem.getShaderFogStart() * reach, FAR_FOG));
-			RenderSystem.setShaderFogEnd(Math.min(RenderSystem.getShaderFogEnd() * reach, FAR_FOG * 2.0F));
+			float start = RenderSystem.getShaderFogStart();
+			float end = RenderSystem.getShaderFogEnd();
+			if (start <= 0.0F) {
+				start = start * (1.0F - clear) + Math.max(end * 0.05F, 1.0F) * clear;
+			}
+			RenderSystem.setShaderFogStart(Math.min(start * reach, FAR_FOG));
+			RenderSystem.setShaderFogEnd(Math.min(end * reach, FAR_FOG * 2.0F));
 		}
 	}
 }

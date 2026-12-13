@@ -17,6 +17,7 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.client.event.RegisterShadersEvent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.DimensionSpecialEffects;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.texture.DynamicTexture;
@@ -231,7 +232,7 @@ public final class CubeSky {
 		interplanetary = false;
 		SeamLayout layout = SeamLayout.of(level);
 		CubeTime.State time = ((CubeTimeLevel) level).cubism$cubeTime();
-		active = layout != null && time != null;
+		active = layout != null;
 		if (!active) {
 			orbit = 0.0F;
 			fogClear = 0.0F;
@@ -273,6 +274,17 @@ public final class CubeSky {
 		fogClear = (float) Mth.smoothstep(Mth.clamp(Math.max(aboveAir, toSide) / FOG_CLEAR_SPAN, 0.0, 1.0));
 		CUBE_FROM_FEET.set(FRAME).m33(1.0F);
 
+		double[] sun = CubeTime.sunDirection(ticks);
+		SUN.set((float) sun[0], (float) sun[1], (float) sun[2]);
+		planetSkyEnd = RenderSystem.getShaderFogEnd();
+
+		if (level.effects().skyType() != DimensionSpecialEffects.SkyType.NORMAL) {
+			DAY_SKY.set(0.0F, 0.0F, 0.0F);
+			starMax = 1.0F;
+			moonBrightness = 1.0F;
+			return;
+		}
+
 		Vec3 sample = layout.ownerStorage(camera);
 		Vec3 planet = new Vec3(layout.offsetX(0) + 0.5, layout.centerY + layout.radius, 0.5);
 		DynamicTexture texture = table;
@@ -287,21 +299,21 @@ public final class CubeSky {
 		float maxSky = 1.0E-4F;
 		for (int i = 0; i < TABLE_SIZE; i++) {
 			long sampleTicks = (long) i * CubeTime.DAY_TICKS / TABLE_SIZE;
-			Vec3 sky = time.sampleAt(sampleTicks, () -> level.getSkyColor(sample, partialTicks));
-			Vec3 fog = time.sampleAt(sampleTicks, () -> {
+			Vec3 sky = sampleAt(time, sampleTicks, () -> level.getSkyColor(sample, partialTicks));
+			Vec3 fog = sampleAt(time, sampleTicks, () -> {
 				float sunHeight = Mth.clamp(Mth.cos(level.getTimeOfDay(partialTicks) * ((float) Math.PI * 2F)) * 2.0F + 0.5F, 0.0F, 1.0F);
 				return level.effects().getBrightnessDependentFogColor(baseFogSample, sunHeight);
 			});
-			float stars = time.sampleAt(sampleTicks, () -> level.getStarBrightness(partialTicks));
-			float[] glow = time.sampleAt(sampleTicks, () -> level.effects().getSunriseColor(level.getTimeOfDay(partialTicks), partialTicks));
+			float stars = sampleAt(time, sampleTicks, () -> level.getStarBrightness(partialTicks));
+			float[] glow = sampleAt(time, sampleTicks, () -> level.effects().getSunriseColor(level.getTimeOfDay(partialTicks), partialTicks));
 			if (orbit > 0.0F) {
-				Vec3 planetSky = time.sampleAt(sampleTicks, () -> level.getSkyColor(planet, partialTicks));
-				Vec3 planetFog = time.sampleAt(sampleTicks, () -> {
+				Vec3 planetSky = sampleAt(time, sampleTicks, () -> level.getSkyColor(planet, partialTicks));
+				Vec3 planetFog = sampleAt(time, sampleTicks, () -> {
 					float sunHeight = Mth.clamp(Mth.cos(level.getTimeOfDay(partialTicks) * ((float) Math.PI * 2F)) * 2.0F + 0.5F, 0.0F, 1.0F);
 					return level.effects().getBrightnessDependentFogColor(baseFogPlanet, sunHeight);
 				});
-				float planetStars = time.sampleAt(sampleTicks, () -> level.getStarBrightness(partialTicks));
-				float[] planetGlow = time.sampleAt(sampleTicks, () -> level.effects().getSunriseColor(level.getTimeOfDay(partialTicks), partialTicks));
+				float planetStars = sampleAt(time, sampleTicks, () -> level.getStarBrightness(partialTicks));
+				float[] planetGlow = sampleAt(time, sampleTicks, () -> level.effects().getSunriseColor(level.getTimeOfDay(partialTicks), partialTicks));
 				sky = sky.lerp(planetSky, orbit);
 				fog = fog.lerp(planetFog, orbit);
 				stars = Mth.lerp(orbit, stars, planetStars);
@@ -327,31 +339,48 @@ public final class CubeSky {
 		}
 		texture.upload();
 		starMax = Math.max(maxStars, 0.01F);
-		double[] sun = CubeTime.sunDirection(ticks);
-		SUN.set((float) sun[0], (float) sun[1], (float) sun[2]);
 
 		Vec3 cameraSky = level.getSkyColor(sample, partialTicks);
 		float daylight = (float) Math.max(cameraSky.x, Math.max(cameraSky.y, cameraSky.z)) / maxSky;
-		planetSkyEnd = RenderSystem.getShaderFogEnd();
 		moonBrightness = Mth.lerp(orbit, 1.0F - 0.85F * Mth.clamp(daylight, 0.0F, 1.0F), 1.0F);
+	}
+
+	private static <T> T sampleAt(CubeTime.@Nullable State time, long sampleTicks, java.util.function.Supplier<T> action) {
+		return time != null ? time.sampleAt(sampleTicks, action) : action.get();
 	}
 
 	/** Draws black space, for the stars that the caller draws next. */
 	public static void renderSpace(Matrix4f modelView, Matrix4f projection) {
+		renderSpace(modelView, projection, 1.0F);
+	}
+
+	/** Draws black space with {@code alpha} opacity, for transitioning from non-normal skies. */
+	public static void renderSpace(Matrix4f modelView, Matrix4f projection, float alpha) {
+		if (alpha <= 0.0F) {
+			return;
+		}
 		ShaderInstance shader = GameRenderer.getPositionShader();
 		if (shader == null) {
 			return;
 		}
 		VertexBuffer vertices = ensureBox();
 		RenderSystem.disableCull();
-		RenderSystem.disableBlend();
+		if (alpha < 1.0F) {
+			RenderSystem.enableBlend();
+			RenderSystem.defaultBlendFunc();
+		} else {
+			RenderSystem.disableBlend();
+		}
 		RenderSystem.depthMask(false);
-		RenderSystem.setShaderColor(0.0F, 0.0F, 0.0F, 1.0F);
+		RenderSystem.setShaderColor(0.0F, 0.0F, 0.0F, alpha);
 		vertices.bind();
 		vertices.drawWithShader(modelView, projection, shader);
 		VertexBuffer.unbind();
 		RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
 		RenderSystem.depthMask(true);
+		if (alpha < 1.0F) {
+			RenderSystem.disableBlend();
+		}
 		RenderSystem.enableCull();
 	}
 

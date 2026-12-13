@@ -700,6 +700,60 @@ public final class CubeShaderPatch {
 				            if (cubism_active != 0) color.rgb += GetAuroraBorealisCube(viewPos.xyz, VdotU, dither, lViewPos);
 				        #endif
 				""");
+			// In the Nether and End, Complementary overwrites color.rgb with the dimension sky color; fade it out in orbit
+			// so the stars and planet mesh rendered in colortex0 show through smoothly.
+			source = source.replace(
+				"""
+				            #ifdef NETHER
+				                color.rgb = netherColor * (1.0 - maxBlindnessDarkness);
+
+				                #ifdef ATM_COLOR_MULTS
+				                    color.rgb *= atmColorMult;
+				                #endif
+				            #endif
+				""",
+				"""
+				            #ifdef NETHER
+				                vec3 cubismNetherSky = netherColor * (1.0 - maxBlindnessDarkness);
+
+				                #ifdef ATM_COLOR_MULTS
+				                    cubismNetherSky *= atmColorMult;
+				                #endif
+				                #ifdef CUBISM
+				                    color.rgb = mix(cubismNetherSky, color.rgb, cubismSpace());
+				                #else
+				                    color.rgb = cubismNetherSky;
+				                #endif
+				            #endif
+				""");
+			source = source.replace(
+				"""
+				            #ifdef END
+				                color.rgb = endSkyColor;
+				                color.rgb += GetEnderStars(viewPos.xyz, VdotU);
+				                color.rgb *= 1.0 - maxBlindnessDarkness;
+
+				                #ifdef ATM_COLOR_MULTS
+				                    color.rgb *= atmColorMult;
+				                #endif
+				            #endif
+				""",
+				"""
+				            #ifdef END
+				                vec3 cubismEndSky = endSkyColor;
+				                cubismEndSky += GetEnderStars(viewPos.xyz, VdotU);
+				                cubismEndSky *= 1.0 - maxBlindnessDarkness;
+
+				                #ifdef ATM_COLOR_MULTS
+				                    cubismEndSky *= atmColorMult;
+				                #endif
+				                #ifdef CUBISM
+				                    color.rgb = mix(cubismEndSky, color.rgb, cubismSpace());
+				                #else
+				                    color.rgb = cubismEndSky;
+				                #endif
+				            #endif
+				""");
 		}
 		if (name.endsWith("/lib/lighting/cloudShadows.glsl")) {
 			source = source.replace("    float GetCloudShadow(vec3 playerPos) {\n", CLOUD_SHADOW_LAYER + "    float GetCloudShadow(vec3 playerPos) {\n")
@@ -1095,7 +1149,15 @@ public final class CubeShaderPatch {
 			    #ifndef LOW_QUALITY_NETHER_STORM
 			""");
 		source = source.replace("vec3 tracePos = cameraPosition;", "vec3 tracePos = cubismOrigin;")
-			.replace("vec3 tracedPlayerPos = tracePos - cameraPosition;", "vec3 tracedPlayerPos = tracePos - cubismOrigin;");
+			.replace("vec3 tracedPlayerPos = tracePos - cameraPosition;", "vec3 tracedPlayerPos = tracePos - cubismOrigin;")
+			.replace("    return netherStorm;\n",
+				"""
+				    #ifdef CUBISM
+				        netherStorm.a *= 1.0 - cubismSpace();
+				    #endif
+
+				    return netherStorm;
+				""");
 		return source.replace(
 			"""
 			        tracePosM = tracePosM * vec3(2.0, 0.5, 2.0);

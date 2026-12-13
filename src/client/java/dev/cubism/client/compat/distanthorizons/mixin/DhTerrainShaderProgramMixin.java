@@ -68,6 +68,6 @@ public abstract class DhTerrainShaderProgramMixin extends GlShaderProgram {
 			(float) (layout.centerY - DhFaces.activeRenderCamY()),
 			(float) (-DhFaces.activeRenderCamZ())
 		));
-		this.trySetUniform(this.cubism$uCore, (float) (layout.radius + layout.openHeight));
+		this.trySetUniform(this.cubism$uCore, (float) (layout.radius + layout.openHeight + 0.5));
 	}
 }
