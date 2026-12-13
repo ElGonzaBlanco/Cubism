@@ -23,7 +23,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class SpaceTransition {
 	private static final long COOLDOWN_TICKS = 20L;
-	public static final double WARNING_BAND = 40.0;
+	public static final double WARNING_BAND = 50.0;
 	private static final Map<UUID, Long> COOLDOWN_UNTIL = new ConcurrentHashMap<>();
 
 	private SpaceTransition() {}

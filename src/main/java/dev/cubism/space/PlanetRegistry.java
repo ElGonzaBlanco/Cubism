@@ -36,8 +36,8 @@ public final class PlanetRegistry {
 	private static final Logger LOGGER = LoggerFactory.getLogger("cubism");
 	public static final String PLANETS_FOLDER = "cubism/planets";
 	public static final double HYSTERESIS_BAND = 50.0;
-	public static final double MIN_EXIT_RADIUS = 600.0;
-	public static final double EXOSPHERE_EXIT_MARGIN = 120.0;
+	public static final double MIN_EXIT_RADIUS = 420.0;
+	public static final double EXOSPHERE_EXIT_MARGIN = 50.0;
 
 	public enum PlanetHazard implements StringRepresentable {
 		NONE("none"),
