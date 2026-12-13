@@ -90,6 +90,20 @@ public final class SeamSubLevels {
 			return List.of();
 		}
 		Map<ServerSubLevel, List<ServerSubLevel>> adj = new IdentityHashMap<>();
+		for (ServerSubLevel sub : active) {
+			for (dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor actor : sub.getPlot().getBlockEntityActors()) {
+				Iterable<dev.ryanhcode.sable.sublevel.SubLevel> deps = actor.sable$getConnectionDependencies();
+				if (deps == null) {
+					continue;
+				}
+				for (dev.ryanhcode.sable.sublevel.SubLevel dep : deps) {
+					if (dep instanceof ServerSubLevel depSub && !depSub.isRemoved() && depSub != sub) {
+						adj.computeIfAbsent(sub, ignored -> new ArrayList<>()).add(depSub);
+						adj.computeIfAbsent(depSub, ignored -> new ArrayList<>()).add(sub);
+					}
+				}
+			}
+		}
 		synchronized (CONSTRAINTS) {
 			List<ConstraintEdge> edges = CONSTRAINTS.get(pipeline);
 			if (edges != null && !edges.isEmpty()) {
@@ -558,12 +572,8 @@ public final class SeamSubLevels {
 								break;
 							}
 						}
-						Vector3d spPos = new Vector3d(sp.getX(), sp.getY(), sp.getZ());
-						boolean inPlot = dev.ryanhcode.sable.Sable.HELPER.getContaining(srcLevel, sp.blockPosition()) != null
-							|| Math.abs(sp.getX()) > 15_000_000.0 || Math.abs(sp.getZ()) > 15_000_000.0;
-						Vector3d localPos = inPlot ? spPos : anchorSub.logicalPose().transformPositionInverse(spPos);
-						Vector3d worldPos = inPlot ? anchorSub.logicalPose().transformPosition(new Vector3d(spPos)) : spPos;
-						Vec3 spWorld = new Vec3(worldPos.x, worldPos.y, worldPos.z);
+						Vec3 spWorld = dev.ryanhcode.sable.Sable.HELPER.projectOutOfSubLevel(srcLevel, sp.position());
+						Vector3d localPos = anchorSub.logicalPose().transformPositionInverse(new Vector3d(spWorld.x, spWorld.y, spWorld.z));
 						seated.add(new SeatedCrew(
 							sp, root,
 							spWorld.subtract(srcOrigin),
@@ -748,6 +758,7 @@ public final class SeamSubLevels {
 			srcContainer.getHoldingChunkMap().queueDeletion(sub);
 			srcContainer.removeSubLevel(sub, SubLevelRemovalReason.REMOVED);
 		}
+		srcContainer.getHoldingChunkMap().processChanges();
 
 		// 3. Teleport standing and seated players, deferring seat mounting by 2 ticks so ChunkMap syncs SeatEntity first.
 		for (StandingCrew crew : standing) {
