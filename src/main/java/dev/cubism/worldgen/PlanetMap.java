@@ -9,6 +9,7 @@ import java.util.concurrent.CompletableFuture;
 import net.minecraft.Util;
 import net.minecraft.core.Holder;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BiomeTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeResolver;
@@ -221,7 +222,10 @@ public final class PlanetMap {
 		if (aboveSea > STONE_ABOVE) {
 			return 0x8A8A8A;
 		}
-		if (!biome.hasPrecipitation() && temperature >= 1.0F) {
+		if (holder.is(BiomeTags.IS_BADLANDS)) {
+			return 0xB86845;
+		}
+		if (!biome.hasPrecipitation() && temperature >= 1.0F && !holder.is(BiomeTags.IS_SAVANNA)) {
 			return 0xD8C690;
 		}
 		return biome.getGrassColor(x, z) & 0xFFFFFF;
