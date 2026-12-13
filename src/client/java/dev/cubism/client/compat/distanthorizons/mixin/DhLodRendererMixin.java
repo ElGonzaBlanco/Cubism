@@ -54,6 +54,9 @@ public abstract class DhLodRendererMixin {
 		LodRenderer instance, IDhApiTerrainRenderer terrainRenderer, RenderBufferHandler bufferHandler, RenderParam param,
 		EDhApiTerrainRenderPass pass, Operation<Void> original
 	) {
+		if (pass == EDhApiTerrainRenderPass.OPAQUE) {
+			DhFaces.renderSpacePlanetDepth(param);
+		}
 		DhFaces.setPrimaryActiveRender(param.exactCameraPosition.x, param.exactCameraPosition.y, param.exactCameraPosition.z);
 		try {
 			original.call(instance, terrainRenderer, bufferHandler, param, pass);

@@ -32,6 +32,20 @@ public abstract class FogRendererMixin {
 		return CubeSky.active() ? 0.0F : original.call(forward, sun);
 	}
 
+	@Inject(method = "setupColor", at = @At("RETURN"))
+	private static void cubism$fadeNonNormalFogColor(Camera activeRenderInfo, float partialTicks, ClientLevel level, int renderDistanceChunks, float bossColorModifier, CallbackInfo ci) {
+		if (!CubeSky.active() || level.effects().skyType() == net.minecraft.client.renderer.DimensionSpecialEffects.SkyType.NORMAL) {
+			return;
+		}
+		float clear = Math.max(Math.min(2.0F * CubeSky.orbit(), 1.0F), CubeSky.fogClear());
+		if (clear > 0.0F) {
+			float keep = 1.0F - clear;
+			float[] fog = RenderSystem.getShaderFogColor();
+			RenderSystem.setShaderFogColor(fog[0] * keep, fog[1] * keep, fog[2] * keep, fog[3]);
+			RenderSystem.clearColor(fog[0] * keep, fog[1] * keep, fog[2] * keep, 0.0F);
+		}
+	}
+
 	@Inject(method = "setupFog", at = @At("RETURN"))
 	private static void cubism$noFogInOrbit(Camera camera, FogRenderer.FogMode fogMode, float farPlaneDistance, boolean shouldCreateFog, float partialTick, CallbackInfo ci) {
 		float clear = Math.max(Math.min(2.0F * CubeSky.orbit(), 1.0F), CubeSky.fogClear());

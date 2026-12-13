@@ -53,9 +53,21 @@ public final class ShipLinkSavedData extends SavedData {
 	private final Map<UUID, ShipRecord> ships = new HashMap<>();
 	private final Map<UUID, UUID> playerToShip = new HashMap<>();
 	private final Map<UUID, ShipBedRecord> playerShipBeds = new HashMap<>();
+	private boolean launchpadPlaced;
 
 	public static ShipLinkSavedData get(MinecraftServer server) {
 		return server.overworld().getDataStorage().computeIfAbsent(FACTORY, DATA_NAME);
+	}
+
+	public boolean isLaunchpadPlaced() {
+		return launchpadPlaced;
+	}
+
+	public void setLaunchpadPlaced(boolean placed) {
+		if (this.launchpadPlaced != placed) {
+			this.launchpadPlaced = placed;
+			setDirty();
+		}
 	}
 
 	public @Nullable ShipRecord getShip(UUID subLevelId) {
@@ -122,6 +134,11 @@ public final class ShipLinkSavedData extends SavedData {
 	}
 
 	public void syncPlayer(ServerPlayer player) {
+		if (getLinkedShipId(player.getUUID()) == null && ships.size() == 1) {
+			UUID starterId = ships.keySet().iterator().next();
+			playerToShip.put(player.getUUID(), starterId);
+			setDirty();
+		}
 		ShipRecord rec = getShipForPlayer(player.getUUID());
 		if (rec == null) {
 			PacketDistributor.sendToPlayer(player, new CubeNetworking.ShipWaypointPayload(EMPTY_UUID, Level.OVERWORLD, 0.0, 0.0, 0.0, false));
@@ -219,11 +236,13 @@ public final class ShipLinkSavedData extends SavedData {
 			bedList.add(entry);
 		}
 		tag.put("playerShipBeds", bedList);
+		tag.putBoolean("launchpadPlaced", launchpadPlaced);
 		return tag;
 	}
 
 	private static ShipLinkSavedData load(CompoundTag tag, HolderLookup.Provider registries) {
 		ShipLinkSavedData data = new ShipLinkSavedData();
+		data.launchpadPlaced = tag.getBoolean("launchpadPlaced");
 		ListTag shipList = tag.getList("ships", Tag.TAG_COMPOUND);
 		for (int i = 0; i < shipList.size(); i++) {
 			CompoundTag entry = shipList.getCompound(i);

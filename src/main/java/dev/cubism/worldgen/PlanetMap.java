@@ -51,7 +51,8 @@ public final class PlanetMap {
 			if (layout == null) {
 				return CompletableFuture.failedFuture(new IllegalStateException("No SeamLayout for " + level.dimension().location()));
 			}
-			return CompletableFuture.supplyAsync(() -> build(level, layout), Util.backgroundExecutor());
+			Path cache = cachePath(level);
+			return CompletableFuture.supplyAsync(() -> build(level, layout, cache), Util.backgroundExecutor());
 		});
 	}
 
@@ -114,9 +115,8 @@ public final class PlanetMap {
 		}
 	}
 
-	private static byte[] build(ServerLevel level, SeamLayout layout) {
+	private static byte[] build(ServerLevel level, SeamLayout layout, @Nullable Path cache) {
 		long start = System.nanoTime();
-		Path cache = cachePath(level);
 		byte[] cached = readCache(cache, layout);
 		if (cached != null) {
 			org.slf4j.LoggerFactory.getLogger("cubism").info("Planet map for {} loaded from cache in {} ms", level.dimension().location(), (System.nanoTime() - start) / 1_000_000L);

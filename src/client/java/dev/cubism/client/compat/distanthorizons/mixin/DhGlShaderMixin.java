@@ -7,14 +7,44 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Injects 45-degree wedge and outer-box clipping into Distant Horizons' non-shader terrain fragment shader.
+ * Injects 45-degree wedge/outer-box clipping and {@code cubism:space} sunlight + planet-shadow shading
+ * into Distant Horizons' non-shader terrain vertex and fragment shaders.
  */
 @Mixin(value = GlShader.class, remap = false)
 public abstract class DhGlShaderMixin {
-	private static final String UNIFORMS = """
+	private static final String FRAG_UNIFORMS = """
+		in vec3 vCubismBlockLight;
 		uniform int uCubismActive;
 		uniform vec3 uCubismFaceOrigin;
 		uniform float uCubismCore;
+		uniform int uCubismSpace;
+		uniform vec3 uCubismSpaceSun;
+		uniform vec3 uCubismCamPos;
+		uniform vec3 uCubismPlanetCenter;
+		uniform float uCubismPlanetRadius;
+
+		vec3 cubismSpaceNormal(uint idx) {
+		    if (idx == 0u) return vec3(0.0, -1.0, 0.0);
+		    if (idx == 1u) return vec3(0.0,  1.0, 0.0);
+		    if (idx == 2u) return vec3(0.0,  0.0, -1.0);
+		    if (idx == 3u) return vec3(0.0,  0.0,  1.0);
+		    if (idx == 4u) return vec3(-1.0, 0.0, 0.0);
+		    return vec3(1.0, 0.0, 0.0);
+		}
+
+		float cubismSpacePlanetShadow(vec3 worldPos, vec3 sunDir) {
+		    vec3 p = worldPos - uCubismPlanetCenter;
+		    vec3 invDir = 1.0 / (sunDir + vec3(1e-6));
+		    vec3 t0 = (-uCubismPlanetRadius - p) * invDir;
+		    vec3 t1 = ( uCubismPlanetRadius - p) * invDir;
+		    vec3 tMin = min(t0, t1);
+		    vec3 tMax = max(t0, t1);
+		    float enterT = max(max(tMin.x, tMin.y), tMin.z);
+		    float exitT = min(min(tMax.x, tMax.y), tMax.z);
+		    if (exitT <= 0.0 || enterT > exitT) return 1.0;
+		    float penumbra = 1.0 - smoothstep(0.0, 28.0, exitT - enterT);
+		    return mix(0.08, 1.0, penumbra);
+		}
 		""";
 
 	private static final String CLIP = """
@@ -28,19 +58,54 @@ public abstract class DhGlShaderMixin {
 		    }
 		""";
 
+	private static final String SPACE_FRAG_END = """
+		        applyNoise(fragColor, viewDist);
+		    }
+		    if (uCubismSpace != 0) {
+		        vec3 sunDir = normalize(uCubismSpaceSun);
+		        vec3 n = cubismSpaceNormal(vNormalIndex);
+		        float ndotl = dot(n, sunDir);
+		        float direct = max(ndotl, 0.0);
+		        float wrap = clamp(ndotl * 0.5 + 0.5, 0.0, 1.0);
+		        float shadow = cubismSpacePlanetShadow(vertexWorldPos + uCubismCamPos, sunDir);
+		        vec3 spaceLit = fragColor.rgb * (0.14 + 0.14 * wrap + 0.95 * direct * shadow);
+		        fragColor.rgb = max(spaceLit, fragColor.rgb * vCubismBlockLight);
+		    }
+		}""";
+
 	@Inject(method = "loadFile", at = @At("RETURN"), cancellable = true)
-	private static void cubism$patchDhTerrainFrag(String path, boolean absolutePath, CallbackInfoReturnable<String> cir) {
-		if (path == null || !path.endsWith("assets/distanthorizons/shaders/terrain/gl/frag.frag")) {
+	private static void cubism$patchDhTerrain(String path, boolean absolutePath, CallbackInfoReturnable<String> cir) {
+		if (path == null) {
 			return;
 		}
 		String src = cir.getReturnValue();
-		if (src == null || src.contains("uCubismActive")) {
+		if (src == null) {
 			return;
 		}
-		String patched = src
-			.replace("void main()", UNIFORMS + "\nvoid main()")
+		if (path.endsWith("assets/distanthorizons/shaders/terrain/gl/vert.vert")) {
+			if (src.contains("uCubismSpace")) {
+				return;
+			}
+			String normalized = src.replace("\r\n", "\n");
+			String patched = normalized
+				.replace("out vec4 vertexColor;\n", "out vec4 vertexColor;\nout vec3 vCubismBlockLight;\n")
+				.replace("uniform bool uHasOffsetData;\n", "uniform bool uHasOffsetData;\nuniform int uCubismSpace;\n")
+				.replace(
+					"    vertexColor = vec4(texture(uLightMap, vec2(skyLight, blockLight)).xyz, 1.0);",
+					"    vCubismBlockLight = texture(uLightMap, vec2(0.03125, blockLight)).xyz;\n"
+					+ "    vertexColor = uCubismSpace != 0 ? vec4(1.0) : vec4(texture(uLightMap, vec2(skyLight, blockLight)).xyz, 1.0);"
+				);
+			cir.setReturnValue(patched);
+			return;
+		}
+		if (!path.endsWith("assets/distanthorizons/shaders/terrain/gl/frag.frag") || src.contains("uCubismActive")) {
+			return;
+		}
+		String normalized = src.replace("\r\n", "\n");
+		String patched = normalized
+			.replace("void main()", FRAG_UNIFORMS + "\nvoid main()")
 			.replace("    fragColor = vertexColor;\n", CLIP)
-			.replace("    fragColor = vertexColor;\r\n", CLIP);
+			.replace("        applyNoise(fragColor, viewDist);\n    }\n}", SPACE_FRAG_END);
 		cir.setReturnValue(patched);
 	}
 }

@@ -2,6 +2,7 @@ package dev.cubism.core;
 
 import dev.cubism.CubismMod;
 import dev.cubism.gravity.GravityLock;
+import dev.cubism.space.SpaceResources;
 import dev.cubism.suits.SpaceSuits;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
@@ -34,6 +35,9 @@ public final class CoreTabs {
 				output.accept(CoreBlocks.BUDDING_BEDROCK_ITEM.get());
 				output.accept(CoreBlocks.SHIP_TRANSPONDER_ITEM.get());
 				output.accept(CoreBlocks.SHIP_RECALL_PAD_ITEM.get());
+				output.accept(SpaceResources.SPACE_ORE_ITEM.get());
+				output.accept(SpaceResources.RAW_SPACE_ORE.get());
+				output.accept(SpaceResources.SPACE_INGOT.get());
 			})
 			.build()
 	);

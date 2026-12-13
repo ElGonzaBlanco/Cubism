@@ -64,4 +64,12 @@ public abstract class DimensionPhysicsDataMixin {
 		double airMult = entry != null ? entry.airDensityMultiplier() : 1.0;
 		return pressure * airMult;
 	}
+
+	@WrapMethod(method = "getUniversalDrag(Lnet/minecraft/server/level/ServerLevel;)D")
+	private static double cubism$spaceUniversalDrag(ServerLevel level, Operation<Double> original) {
+		if (dev.cubism.space.PlanetRegistry.isSpace(level)) {
+			return 0.22;
+		}
+		return original.call(level);
+	}
 }

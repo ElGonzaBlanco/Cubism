@@ -5,25 +5,36 @@ import net.minecraft.resources.ResourceLocation;
 import org.slf4j.Logger;
 
 /**
- * The terrain vertex shader of Sodium reads its color from one lightmap. This reads it from the lightmap of the face and
- * from the four faces across its edges, with a weight that grows toward the diagonal to each of them and is half at the
- * diagonal, so both faces of an edge get the same light there. {@code u_CubismBlendFrame.xyz} holds the camera in the
- * frame of the face and {@code u_CubismBlendFrame.w} holds the blend width (0 when disabled).
+ * Patches Sodium's terrain shaders for:
+ * 1) Cross-seam lightmap blending along cube edges ({@code block_layer_opaque.vsh}).
+ * 2) Unified {@code cubism:space} sunlight + Overworld-cube shadow ({@code block_layer_opaque.vsh} / {@code .fsh}).
  */
 public final class TerrainShaderPatch {
 	private static final Logger LOGGER = LogUtils.getLogger();
 	private static final String SAMPLER = "uniform sampler2D u_LightTex; // The light map texture sampler";
 	private static final String LIGHT = "    v_Color = _vert_color * texture(u_LightTex, _vert_tex_light_coord);";
+	private static final String FRAG_IN = "in vec4 v_Color; // The interpolated vertex color";
+	private static final String FRAG_COLOR = "    color *= v_Color; // Apply per-vertex color modulator";
 
 	private TerrainShaderPatch() {}
 
 	public static String patch(ResourceLocation location, String source) {
-		if (source == null || !location.getNamespace().equals("sodium") || !location.getPath().equals("shaders/blocks/block_layer_opaque.vsh")) {
+		if (source == null || !location.getNamespace().equals("sodium")) {
 			return source;
 		}
+		if (location.getPath().equals("shaders/blocks/block_layer_opaque.vsh")) {
+			return patchVert(source);
+		}
+		if (location.getPath().equals("shaders/blocks/block_layer_opaque.fsh")) {
+			return patchFrag(source);
+		}
+		return source;
+	}
+
+	private static String patchVert(String source) {
 		String text = source.replace("\r\n", "\n");
 		if (!text.contains(SAMPLER) || !text.contains(LIGHT)) {
-			LOGGER.warn("Cubism could not patch the terrain shader of Sodium: the light will step at the edges of the cube");
+			LOGGER.warn("Cubism could not patch the terrain vertex shader of Sodium: the light will step at the edges of the cube");
 			return source;
 		}
 		text = text.replace(SAMPLER, SAMPLER + "\n"
@@ -31,7 +42,12 @@ public final class TerrainShaderPatch {
 			+ "uniform sampler2D u_LightTex2;\n"
 			+ "uniform sampler2D u_LightTex3;\n"
 			+ "uniform sampler2D u_LightTex4;\n"
-			+ "uniform vec4 u_CubismBlendFrame;");
+			+ "uniform vec4 u_CubismBlendFrame;\n"
+			+ "uniform vec4 u_CubismSpaceSun;\n"
+			+ "uniform vec4 u_CubismSpaceCam;\n"
+			+ "uniform mat4 u_CubismInvView;\n"
+			+ "out vec3 v_CubismWorldPos;\n"
+			+ "out vec3 v_CubismBlockLight;");
 		return text.replace(LIGHT, String.join("\n",
 			"    vec4 cubismLight = texture(u_LightTex, _vert_tex_light_coord);",
 			"    if (u_CubismBlendFrame.w > 0.0) {",
@@ -48,6 +64,60 @@ public final class TerrainShaderPatch {
 			"            cubismLight = mix(cubismLight, cubismOther / cubismTotal, min(cubismTotal, 1.0));",
 			"        }",
 			"    }",
-			"    v_Color = _vert_color * cubismLight;"));
+			"    if (u_CubismSpaceSun.w > 0.5) {",
+			"        vec3 cubismViewPos = (u_ModelViewMatrix * vec4(position, 1.0)).xyz;",
+			"        v_CubismWorldPos = u_CubismSpaceCam.xyz + (mat3(u_CubismInvView) * cubismViewPos);",
+			"        v_CubismBlockLight = texture(u_LightTex, vec2(0.03125, _vert_tex_light_coord.y)).rgb;",
+			"        v_Color = _vert_color;",
+			"    } else {",
+			"        v_CubismWorldPos = vec3(0.0);",
+			"        v_CubismBlockLight = vec3(0.0);",
+			"        v_Color = _vert_color * cubismLight;",
+			"    }"));
+	}
+
+	private static String patchFrag(String source) {
+		String text = source.replace("\r\n", "\n");
+		if (!text.contains(FRAG_IN) || !text.contains(FRAG_COLOR)) {
+			LOGGER.warn("Cubism could not patch the terrain fragment shader of Sodium for space lighting");
+			return source;
+		}
+		text = text.replace(FRAG_IN, String.join("\n",
+			FRAG_IN,
+			"in vec3 v_CubismWorldPos;",
+			"in vec3 v_CubismBlockLight;",
+			"uniform vec4 u_CubismSpaceSun;",
+			"uniform vec4 u_CubismSpaceCam;",
+			"uniform vec3 u_CubismPlanetCenter;",
+			"",
+			"float cubismSpacePlanetShadow(vec3 worldPos, vec3 sunDir) {",
+			"    vec3 p = worldPos - u_CubismPlanetCenter;",
+			"    vec3 invDir = 1.0 / (sunDir + vec3(1e-6));",
+			"    vec3 t0 = (-u_CubismSpaceCam.w - p) * invDir;",
+			"    vec3 t1 = ( u_CubismSpaceCam.w - p) * invDir;",
+			"    vec3 tMin = min(t0, t1);",
+			"    vec3 tMax = max(t0, t1);",
+			"    float enterT = max(max(tMin.x, tMin.y), tMin.z);",
+			"    float exitT = min(min(tMax.x, tMax.y), tMax.z);",
+			"    if (exitT <= 0.0 || enterT > exitT) return 1.0;",
+			"    float penumbra = 1.0 - smoothstep(0.0, 28.0, exitT - enterT);",
+			"    return mix(0.08, 1.0, penumbra);",
+			"}"));
+		return text.replace(FRAG_COLOR, String.join("\n",
+			FRAG_COLOR,
+			"    if (u_CubismSpaceSun.w > 0.5) {",
+			"        vec3 sunDir = normalize(u_CubismSpaceSun.xyz);",
+			"        vec3 crossN = cross(dFdx(v_CubismWorldPos), dFdy(v_CubismWorldPos));",
+			"        vec3 worldNormal = dot(crossN, crossN) > 1e-10 ? normalize(crossN) : vec3(0.0, 1.0, 0.0);",
+			"        if (dot(worldNormal, u_CubismSpaceCam.xyz - v_CubismWorldPos) < 0.0) {",
+			"            worldNormal = -worldNormal;",
+			"        }",
+			"        float ndotl = dot(worldNormal, sunDir);",
+			"        float direct = max(ndotl, 0.0);",
+			"        float wrap = clamp(ndotl * 0.5 + 0.5, 0.0, 1.0);",
+			"        float shadow = cubismSpacePlanetShadow(v_CubismWorldPos, sunDir);",
+			"        vec3 spaceLit = color.rgb * (0.14 + 0.14 * wrap + 0.95 * direct * shadow);",
+			"        color.rgb = max(spaceLit, color.rgb * v_CubismBlockLight);",
+			"    }"));
 	}
 }

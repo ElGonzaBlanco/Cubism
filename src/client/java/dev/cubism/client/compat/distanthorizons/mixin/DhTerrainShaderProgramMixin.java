@@ -9,7 +9,10 @@ import com.seibel.distanthorizons.core.render.RenderParam;
 import com.seibel.distanthorizons.core.util.math.DhVec3f;
 import dev.cubism.client.SeamClient;
 import dev.cubism.client.compat.distanthorizons.DhFaces;
+import dev.cubism.client.render.CubeSky;
 import dev.cubism.cube.SeamLayout;
+import org.joml.Vector3f;
+import org.joml.Vector3fc;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -27,6 +30,11 @@ public abstract class DhTerrainShaderProgramMixin extends GlShaderProgram {
 	@Unique private int cubism$uActive = -1;
 	@Unique private int cubism$uFaceOrigin = -1;
 	@Unique private int cubism$uCore = -1;
+	@Unique private int cubism$uSpace = -1;
+	@Unique private int cubism$uSpaceSun = -1;
+	@Unique private int cubism$uCamPos = -1;
+	@Unique private int cubism$uPlanetCenter = -1;
+	@Unique private int cubism$uPlanetRadius = -1;
 
 	private DhTerrainShaderProgramMixin(String vert, String frag, String[] attrs) {
 		super(vert, frag, attrs);
@@ -40,13 +48,18 @@ public abstract class DhTerrainShaderProgramMixin extends GlShaderProgram {
 		this.cubism$uActive = this.tryGetUniformLocation("uCubismActive");
 		this.cubism$uFaceOrigin = this.tryGetUniformLocation("uCubismFaceOrigin");
 		this.cubism$uCore = this.tryGetUniformLocation("uCubismCore");
+		this.cubism$uSpace = this.tryGetUniformLocation("uCubismSpace");
+		this.cubism$uSpaceSun = this.tryGetUniformLocation("uCubismSpaceSun");
+		this.cubism$uCamPos = this.tryGetUniformLocation("uCubismCamPos");
+		this.cubism$uPlanetCenter = this.tryGetUniformLocation("uCubismPlanetCenter");
+		this.cubism$uPlanetRadius = this.tryGetUniformLocation("uCubismPlanetRadius");
 	}
 
 	@Inject(method = "render", at = @At("HEAD"))
 	private void cubism$refillFaceUniforms(
 		RenderParam param, EDhApiTerrainRenderPass pass, IDhApiReadOnlyList<?> containers, CallbackInfo ci
 	) {
-		if (SeamClient.layout != null && DhFaces.activeRenderFace() >= 0) {
+		if ((SeamClient.layout != null && DhFaces.activeRenderFace() >= 0) || CubeSky.interplanetary()) {
 			int savedFrame = this.frameIndexMod8;
 			this.fillUniformData(param.apiCopy);
 			this.frameIndexMod8 = savedFrame;
@@ -56,6 +69,22 @@ public abstract class DhTerrainShaderProgramMixin extends GlShaderProgram {
 
 	@Inject(method = "fillUniformData", at = @At("RETURN"))
 	private void cubism$fillClipUniforms(DhApiRenderParam renderEventParam, CallbackInfo ci) {
+		if (CubeSky.interplanetary()) {
+			this.trySetUniform(this.cubism$uActive, 0);
+			this.trySetUniform(this.cubism$uSpace, 1);
+			Vector3fc sun = CubeSky.sun();
+			this.trySetUniform(this.cubism$uSpaceSun, new DhVec3f(sun.x(), sun.y(), sun.z()));
+			this.trySetUniform(this.cubism$uCamPos, new DhVec3f(
+				(float) DhFaces.activeRenderCamX(),
+				(float) DhFaces.activeRenderCamY(),
+				(float) DhFaces.activeRenderCamZ()
+			));
+			Vector3f center = CubeSky.overworldCenter();
+			this.trySetUniform(this.cubism$uPlanetCenter, new DhVec3f(center.x, center.y, center.z));
+			this.trySetUniform(this.cubism$uPlanetRadius, CubeSky.overworldRadius());
+			return;
+		}
+		this.trySetUniform(this.cubism$uSpace, 0);
 		SeamLayout layout = SeamClient.layout;
 		int face = DhFaces.activeRenderFace();
 		if (layout == null || face < 0 || face >= SeamLayout.FACES.length) {

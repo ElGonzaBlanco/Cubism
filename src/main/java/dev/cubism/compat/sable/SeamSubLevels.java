@@ -889,6 +889,10 @@ public final class SeamSubLevels {
 		container.trackingSystem().tick(container);
 	}
 
+	public static double SPACE_LINEAR_DAMPING = 0.45;
+	public static double SPACE_ANGULAR_DAMPING = 1.60;
+	private static final double SPACE_DEADZONE_SQ = 0.03 * 0.03;
+
 	/**
 	 * Adjusts Rapier's built-in -Y world gravity inside {@link dev.cubism.cube.CubeGravity}'s beveled edge zone
 	 * (and weightless space) by applying {@code (dir - (0, -1, 0)) * g * dt}, and parallel-transports tangential
@@ -903,15 +907,31 @@ public final class SeamSubLevels {
 			return;
 		}
 		if (dev.cubism.space.PlanetRegistry.isSpace(level)) {
-			Vector3d deltaV = new Vector3d(0.0, mag * dt, 0.0);
-			Vector3d zeroOmega = new Vector3d();
+			double linFactor = 1.0 - Math.exp(-SPACE_LINEAR_DAMPING * dt);
+			double angFactor = 1.0 - Math.exp(-SPACE_ANGULAR_DAMPING * dt);
+			Vector3d lin = new Vector3d();
+			Vector3d ang = new Vector3d();
+			Vector3d dampLin = new Vector3d();
+			Vector3d dampAng = new Vector3d();
 			for (ServerSubLevel subLevel : container.getAllSubLevels()) {
 				if (subLevel.isRemoved()) {
 					continue;
 				}
 				MassData massData = subLevel.getMassTracker();
 				if (massData != null && !massData.isInvalid() && massData.getMass() > 0.0) {
-					pipeline.addLinearAndAngularVelocity(subLevel, deltaV, zeroOmega);
+					pipeline.getLinearVelocity(subLevel, lin);
+					pipeline.getAngularVelocity(subLevel, ang);
+					if (lin.lengthSquared() < SPACE_DEADZONE_SQ) {
+						dampLin.set(-lin.x, -lin.y + mag * dt, -lin.z);
+					} else {
+						dampLin.set(-lin.x * linFactor, -lin.y * linFactor + mag * dt, -lin.z * linFactor);
+					}
+					if (ang.lengthSquared() < SPACE_DEADZONE_SQ) {
+						dampAng.set(-ang.x, -ang.y, -ang.z);
+					} else {
+						dampAng.set(-ang.x * angFactor, -ang.y * angFactor, -ang.z * angFactor);
+					}
+					pipeline.addLinearAndAngularVelocity(subLevel, dampLin, dampAng);
 				}
 			}
 			return;

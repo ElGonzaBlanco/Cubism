@@ -10,8 +10,10 @@ import dev.cubism.network.CubeNetworking;
 import dev.cubism.seam.SeamCrossing;
 import dev.cubism.seam.SeamLight;
 import dev.cubism.seam.SeamTrackingView;
+import dev.cubism.space.SpaceResources;
 import dev.cubism.suits.EnvironmentHazardHandler;
 import dev.cubism.suits.SpaceSuits;
+import dev.cubism.worldgen.SpaceChunkGenerator;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -106,7 +108,9 @@ public class CubismMod {
 
 	public CubismMod(IEventBus modEventBus, Dist dist) {
 		FEATURES.register(modEventBus);
+		SpaceChunkGenerator.register(modEventBus);
 		CoreBlocks.register(modEventBus);
+		SpaceResources.register(modEventBus);
 		ExtraItemSources.register(modEventBus);
 		GravityLock.register(modEventBus);
 		SpaceSuits.register(modEventBus);

@@ -94,6 +94,7 @@ public class CubismClient {
 		CubeNetworking.planetHandler = PlanetView::receive;
 		CubeNetworking.planetsHandler = payload -> {
 			dev.cubism.space.PlanetRegistry.setClient(payload.planets());
+			dev.cubism.client.render.AsteroidRingView.setBeltSeed(payload.beltSeed());
 			SeamLayout overworld = SeamLayout.ofClient(net.minecraft.world.level.Level.OVERWORLD);
 			for (dev.cubism.space.PlanetRegistry.PlanetEntry entry : payload.planets()) {
 				if (SeamLayout.ofClient(entry.dimension()) != null) {

@@ -298,6 +298,8 @@ public abstract class LevelRendererMixin {
 		}
 		CubeSky.renderSpace(modelView, projection);
 		this.cubism$drawStars(modelView, projection, CubeSky.starMax(), setupFog);
+		CubeSky.renderOtherPlanets(modelView, projection, 1.0F);
+		CubeSky.renderAsteroidRing(modelView, projection, 1.0F);
 		CubeSky.renderAir(modelView, projection);
 	}
 
@@ -334,8 +336,10 @@ public abstract class LevelRendererMixin {
 			return;
 		}
 		float orbit = CubeSky.orbit();
-		CubeSky.renderSpace(frustumMatrix, projectionMatrix, orbit);
-		this.cubism$drawStars(frustumMatrix, projectionMatrix, orbit, setupFog);
+		float spaceAlpha = Math.max(Math.min(2.0F * orbit, 1.0F), CubeSky.fogClear());
+		CubeSky.renderSpace(frustumMatrix, projectionMatrix, spaceAlpha);
+		this.cubism$drawStars(frustumMatrix, projectionMatrix, spaceAlpha, setupFog);
+		CubeSky.renderOtherPlanets(frustumMatrix, projectionMatrix, spaceAlpha);
 		CubeSky.renderPlanet(frustumMatrix, projectionMatrix);
 	}
 

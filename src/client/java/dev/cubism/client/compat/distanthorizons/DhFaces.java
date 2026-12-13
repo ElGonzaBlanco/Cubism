@@ -76,14 +76,14 @@ public final class DhFaces {
 	public static void setPrimaryActiveRender(double camX, double camY, double camZ) {
 		SeamLayout layout = SeamClient.layout;
 		secondaryRender = false;
+		activeRenderCamX = camX;
+		activeRenderCamY = camY;
+		activeRenderCamZ = camZ;
 		if (layout == null) {
 			activeRenderFace = -1;
 			return;
 		}
 		activeRenderFace = layout.regionOfX(Mth.floor(camX));
-		activeRenderCamX = camX;
-		activeRenderCamY = camY;
-		activeRenderCamZ = camZ;
 	}
 
 	public static void clearActiveRender() {
@@ -450,5 +450,111 @@ public final class DhFaces {
 			m[1] * cx + m[4] * cy + m[7] * cz,
 			m[2] * cx + m[5] * cy + m[8] * cz
 		);
+	}
+
+	private static int spaceDepthProgram = -1;
+	private static int spaceDepthUniformMvp = -1;
+
+	private static boolean ensureSpaceDepthProgram() {
+		if (spaceDepthProgram > 0) {
+			return true;
+		}
+		int vs = org.lwjgl.opengl.GL20C.glCreateShader(org.lwjgl.opengl.GL20C.GL_VERTEX_SHADER);
+		org.lwjgl.opengl.GL20C.glShaderSource(vs, "#version 150 core\nin vec3 Position;\nuniform mat4 uMvp;\nvoid main(){gl_Position=uMvp*vec4(Position,1.0);}");
+		org.lwjgl.opengl.GL20C.glCompileShader(vs);
+		if (org.lwjgl.opengl.GL20C.glGetShaderi(vs, org.lwjgl.opengl.GL20C.GL_COMPILE_STATUS) == 0) {
+			org.lwjgl.opengl.GL20C.glDeleteShader(vs);
+			return false;
+		}
+		int fs = org.lwjgl.opengl.GL20C.glCreateShader(org.lwjgl.opengl.GL20C.GL_FRAGMENT_SHADER);
+		org.lwjgl.opengl.GL20C.glShaderSource(fs, "#version 150 core\nvoid main(){}");
+		org.lwjgl.opengl.GL20C.glCompileShader(fs);
+		if (org.lwjgl.opengl.GL20C.glGetShaderi(fs, org.lwjgl.opengl.GL20C.GL_COMPILE_STATUS) == 0) {
+			org.lwjgl.opengl.GL20C.glDeleteShader(vs);
+			org.lwjgl.opengl.GL20C.glDeleteShader(fs);
+			return false;
+		}
+		int prog = org.lwjgl.opengl.GL20C.glCreateProgram();
+		org.lwjgl.opengl.GL20C.glAttachShader(prog, vs);
+		org.lwjgl.opengl.GL20C.glAttachShader(prog, fs);
+		org.lwjgl.opengl.GL20C.glBindAttribLocation(prog, 0, "Position");
+		org.lwjgl.opengl.GL20C.glLinkProgram(prog);
+		org.lwjgl.opengl.GL20C.glDeleteShader(vs);
+		org.lwjgl.opengl.GL20C.glDeleteShader(fs);
+		if (org.lwjgl.opengl.GL20C.glGetProgrami(prog, org.lwjgl.opengl.GL20C.GL_LINK_STATUS) == 0) {
+			org.lwjgl.opengl.GL20C.glDeleteProgram(prog);
+			return false;
+		}
+		spaceDepthProgram = prog;
+		spaceDepthUniformMvp = org.lwjgl.opengl.GL20C.glGetUniformLocation(prog, "uMvp");
+		return true;
+	}
+
+	/**
+	 * Writes each visible planet's true world-space depth into Distant Horizons' currently bound depth buffer
+	 * before DH draws opaque LODs in {@code cubism:space}, using a raw GL program so Iris/MC FBO state is untouched.
+	 */
+	public static void renderSpacePlanetDepth(RenderParam param) {
+		Minecraft mc = Minecraft.getInstance();
+		if (mc.level == null || !dev.cubism.space.PlanetRegistry.isSpace(mc.level) || !ensureSpaceDepthProgram()) {
+			return;
+		}
+		Matrix4f dhMv = new Matrix4f().set(param.dhModelViewMatrix.getValuesAsArray()).transpose();
+		Matrix4f dhProj = new Matrix4f().set(param.dhProjectionMatrix.getValuesAsArray()).transpose();
+		double camX = param.exactCameraPosition.x;
+		double camY = param.exactCameraPosition.y;
+		double camZ = param.exactCameraPosition.z;
+
+		int prevProgram = GL11C.glGetInteger(org.lwjgl.opengl.GL20C.GL_CURRENT_PROGRAM);
+		int prevVao = GL11C.glGetInteger(org.lwjgl.opengl.GL30C.GL_VERTEX_ARRAY_BINDING);
+		boolean prevDepthTest = GL11C.glIsEnabled(GL11C.GL_DEPTH_TEST);
+		boolean prevDepthMask = GL11C.glGetBoolean(GL11C.GL_DEPTH_WRITEMASK);
+		int prevDepthFunc = GL11C.glGetInteger(GL11C.GL_DEPTH_FUNC);
+		boolean prevCull = GL11C.glIsEnabled(GL11C.GL_CULL_FACE);
+
+		GL11C.glColorMask(false, false, false, false);
+		GL11C.glEnable(GL11C.GL_DEPTH_TEST);
+		GL11C.glDepthFunc(GL11C.GL_LEQUAL);
+		GL11C.glDepthMask(true);
+		GL11C.glEnable(GL11C.GL_CULL_FACE);
+		org.lwjgl.opengl.GL20C.glUseProgram(spaceDepthProgram);
+		float[] matBuf = new float[16];
+		try {
+			for (dev.cubism.space.PlanetRegistry.PlanetEntry planet : dev.cubism.space.PlanetRegistry.all(true)) {
+				if (!planet.visibleFromSpace()) {
+					continue;
+				}
+				SeamLayout planetLayout = SeamLayout.ofClient(planet.dimension());
+				com.mojang.blaze3d.vertex.VertexBuffer[] faces = dev.cubism.client.render.PlanetView.faceMeshes(planet.dimension(), planetLayout);
+				if (faces == null || planetLayout == null) {
+					continue;
+				}
+				Matrix4f mvp = new Matrix4f(dhProj).mul(dhMv).translate(
+					(float) (planet.centerX() - camX),
+					(float) (planet.centerY() - camY),
+					(float) (planet.centerZ() - camZ)
+				);
+				mvp.get(matBuf);
+				org.lwjgl.opengl.GL20C.glUniformMatrix4fv(spaceDepthUniformMvp, false, matBuf);
+				for (com.mojang.blaze3d.vertex.VertexBuffer vb : faces) {
+					if (vb != null && !vb.isInvalid()) {
+						vb.bind();
+						vb.draw();
+					}
+				}
+			}
+		} finally {
+			org.lwjgl.opengl.GL30C.glBindVertexArray(prevVao);
+			org.lwjgl.opengl.GL20C.glUseProgram(prevProgram);
+			GL11C.glColorMask(true, true, true, true);
+			GL11C.glDepthMask(prevDepthMask);
+			GL11C.glDepthFunc(prevDepthFunc);
+			if (!prevDepthTest) {
+				GL11C.glDisable(GL11C.GL_DEPTH_TEST);
+			}
+			if (!prevCull) {
+				GL11C.glDisable(GL11C.GL_CULL_FACE);
+			}
+		}
 	}
 }

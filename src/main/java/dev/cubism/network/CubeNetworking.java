@@ -88,10 +88,11 @@ public final class CubeNetworking {
 	}
 
 	/** All registered cube planets, their interplanetary coordinates, and orbital transition radii. */
-	public record PlanetsPayload(List<PlanetRegistry.PlanetEntry> planets) implements CustomPacketPayload {
+	public record PlanetsPayload(List<PlanetRegistry.PlanetEntry> planets, long beltSeed) implements CustomPacketPayload {
 		public static final Type<PlanetsPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(CubismMod.MOD_ID, "planets"));
 		public static final StreamCodec<RegistryFriendlyByteBuf, PlanetsPayload> CODEC = StreamCodec.composite(
 			PlanetRegistry.PlanetEntry.CODEC.apply(ByteBufCodecs.list()), PlanetsPayload::planets,
+			ByteBufCodecs.VAR_LONG, PlanetsPayload::beltSeed,
 			PlanetsPayload::new
 		);
 
@@ -321,7 +322,11 @@ public final class CubeNetworking {
 				int[] depths = settings.layerDepths();
 				ServerLevel nether = server.getLevel(Level.NETHER);
 				PacketDistributor.sendToPlayer(player, new SeamPayload(settings.diameterChunks(), settings.edgeRounding(), depths[0], depths[1], nether != null && SeamLayout.of(nether) != null));
-				PacketDistributor.sendToPlayer(player, new PlanetsPayload(PlanetRegistry.all(false)));
+				ServerLevel spaceLevel = server.getLevel(CubismMod.SPACE_DIMENSION);
+				long beltSeed = spaceLevel != null
+					? spaceLevel.getChunkSource().randomState().getOrCreateRandomFactory(dev.cubism.worldgen.SpaceChunkGenerator.ASTEROID_RANDOM_ID).at(0, 0, 0).nextLong()
+					: 0L;
+				PacketDistributor.sendToPlayer(player, new PlanetsPayload(PlanetRegistry.all(false), beltSeed));
 				// Maps are made in the background and go out when ready.
 				for (ResourceKey<Level> dim : SeamLayout.serverLevels().keySet()) {
 					ServerLevel planetLevel = server.getLevel(dim);

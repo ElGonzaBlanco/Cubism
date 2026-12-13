@@ -130,6 +130,10 @@ public final class CubeShaderPatch {
 		    uniform vec3 cubism_shadowLight;
 		    uniform vec3 cubism_daySkyColor;
 		    uniform float cubism_orbit;
+		    uniform vec3 cubism_spaceSun;
+		    uniform vec3 cubism_spaceCam;
+		    uniform vec3 cubism_planetCenter;
+		    uniform float cubism_planetRadius;
 		    // The columns of the planet mesh, see PlanetView. Voxy binds no textures of the pack.
 		    #define CUBISM_PLANET
 		    uniform sampler2D cubism_planetTex;
@@ -155,7 +159,20 @@ public final class CubeShaderPatch {
 		#endif
 		    // The sky color of Iris follows the time at the camera. The light that the sky gives a point follows the time of the
 		    // point, as vanilla dims the sky color of the full day: by the height of the sun.
-		    #define cubismSkyColor() (cubism_active != 0 ? cubism_daySkyColor * clamp(sin(cubismSunAngle() * 6.28318531) * 2.0 + 0.5, 0.0, 1.0) : skyColor)
+		    #define cubismSkyColor() (cubism_interplanetary != 0 ? vec3(0.20, 0.24, 0.34) : (cubism_active != 0 ? cubism_daySkyColor * clamp(sin(cubismSunAngle() * 6.28318531) * 2.0 + 0.5, 0.0, 1.0) : skyColor))
+		    float cubismSpacePlanetShadow(vec3 worldPos, vec3 sunDir) {
+		        vec3 p = worldPos - cubism_planetCenter;
+		        vec3 invDir = 1.0 / (sunDir + vec3(1e-6));
+		        vec3 t0 = (-cubism_planetRadius - p) * invDir;
+		        vec3 t1 = ( cubism_planetRadius - p) * invDir;
+		        vec3 tMin = min(t0, t1);
+		        vec3 tMax = max(t0, t1);
+		        float enterT = max(max(tMin.x, tMin.y), tMin.z);
+		        float exitT = min(min(tMax.x, tMax.y), tMax.z);
+		        if (exitT <= 0.0 || enterT > exitT) return 1.0;
+		        float penumbra = 1.0 - smoothstep(0.0, 28.0, exitT - enterT);
+		        return mix(0.08, 1.0, penumbra);
+		    }
 		    // 0 on the ground, 1 well above the air. In orbit the air no longer lies between the camera and what it sees.
 		    #define cubismSpace() (cubism_active != 0 ? cubism_orbit : 0.0)
 		    #define CUBISM_UP_VEC (cubism_active != 0 ? normalize(cubism_upPosition) : normalize(gbufferModelView[1].xyz))
@@ -271,7 +288,7 @@ public final class CubeShaderPatch {
 		    // the edge none, a hard line. The light is turned by the tilt of the rounded up from the flat one, so the direct
 		    // light turns over the same width as the time does, and both faces get the same light at the diagonal.
 		    vec3 cubismBendLight(vec3 lightView, vec3 viewPos) {
-		        if (cubism_active == 0) return lightView;
+		        if (cubism_active == 0 || cubism_interplanetary != 0) return lightView;
 		        vec3 p = (cubism_cubeFromView * vec4(viewPos, 1.0)).xyz;
 		        vec3 a = abs(p);
 		        vec3 flatUp = a.y >= a.x && a.y >= a.z ? vec3(0.0, sign(p.y), 0.0) : a.x >= a.z ? vec3(sign(p.x), 0.0, 0.0) : vec3(0.0, 0.0, sign(p.z));
@@ -312,6 +329,7 @@ public final class CubeShaderPatch {
 		    // stable value there. Morning or afternoon comes from the side the sun is on. Same in CubeShaderPatch.java.
 		    float cubismSunAngle() {
 		        if (cubism_active == 0) return sunAngle;
+		        if (cubism_interplanetary != 0) return 0.25;
 		        #if defined CUBISM_CAMERA_UP
 		            vec3 upView = cubism_upPosition;
 		        #elif defined CUBISM_POINT_UP && (defined FRAGMENT_SHADER || defined VERTEX_SHADER)
@@ -623,13 +641,21 @@ public final class CubeShaderPatch {
 				    vec3 cubismLightBent = lightVec;
 				#endif
 				    float NdotL = dot(normalM, cubismLightBent);
-				""").replace("float geoNdotL = dot(geoNormal, lightVec);", "float geoNdotL = dot(geoNormal, cubismLightBent);");
+				""").replace("float geoNdotL = dot(geoNormal, lightVec);", "float geoNdotL = dot(geoNormal, cubismLightBent);")
+				.replace("        if (shadowMult.r > 0.00001) {\n", """
+				        #ifdef CUBISM
+				            if (cubism_interplanetary != 0) {
+				                shadowMult *= cubismSpacePlanetShadow(playerPos + cubism_spaceCam, normalize(cubism_spaceSun));
+				            }
+				        #endif
+				        if (shadowMult.r > 0.00001) {
+				""");
 			return source.replace(
 				"float shadowLength = shadowDistance * 0.9166667 - lViewPos;",
 				"""
 				float shadowLength = shadowDistance * 0.9166667 - lViewPos;
 				                    #ifdef CUBISM
-				                        if (cubism_active != 0 && dot(lightVec, cubism_shadowLight) < 0.0) shadowLength = 0.0;
+				                        if (cubism_interplanetary != 0 || (cubism_active != 0 && dot(lightVec, cubism_shadowLight) < 0.0)) shadowLength = 0.0;
 				                    #endif""");
 		}
 		if (name.endsWith("/program/gbuffers_skybasic.glsl") || name.endsWith("/program/gbuffers_skytextured.glsl")) {
@@ -652,6 +678,25 @@ public final class CubeShaderPatch {
 		}
 		if (name.endsWith(NETHER_STORM)) {
 			return patchNetherStorm(source);
+		}
+		if (name.endsWith("/lib/atmospherics/fog/bloomFog.glsl")) {
+			return source.replace("    return 1.0 + bloomFog * bloomFogMult;\n",
+				"""
+				    #ifdef CUBISM
+				        bloomFog *= 1.0 - cubismSpace();
+				    #endif
+
+				    return 1.0 + bloomFog * bloomFogMult;
+				""");
+		}
+		if (name.endsWith("/program/composite5.glsl")) {
+			return source.replace("            bloomStrength = mix(bloomStrength * 0.7, bloomStrength * 1.8, netherBloom);\n",
+				"""
+				            #ifdef CUBISM
+				                netherBloom *= 1.0 - cubismSpace();
+				            #endif
+				            bloomStrength = mix(bloomStrength * 0.7, bloomStrength * 1.8, netherBloom);
+				""");
 		}
 		if (name.endsWith(MAIN_FOG) || name.endsWith("/program/gbuffers_terrain.glsl") || name.endsWith("/program/gbuffers_water.glsl")) {
 			source = source.replace("max(length(playerPos.xz), abs(playerPos.y))", "cubismBorderDist(playerPos)");
@@ -756,7 +801,8 @@ public final class CubeShaderPatch {
 				""");
 		}
 		if (name.endsWith("/lib/lighting/cloudShadows.glsl")) {
-			source = source.replace("    float GetCloudShadow(vec3 playerPos) {\n", CLOUD_SHADOW_LAYER + "    float GetCloudShadow(vec3 playerPos) {\n")
+			source = source.replace("    float GetCloudShadow(vec3 playerPos, vec3 worldGeoNormal) {\n", CLOUD_SHADOW_LAYER + "    float GetCloudShadow(vec3 playerPos, vec3 worldGeoNormal) {\n"
+				+ "        #ifdef CUBISM\n            if (cubism_interplanetary != 0) return 1.0;\n        #endif\n")
 				.replace("        vec3 worldPos = playerPos + cameraPosition;\n", "        vec3 worldPos = playerPos + cameraPosition;\n" + CLOUD_SHADOW_CUBE);
 		}
 		if (name.endsWith(MAIN_CLOUDS)) {
@@ -850,7 +896,14 @@ public final class CubeShaderPatch {
 		for (String program : POINT_UP_PROGRAMS) {
 			if (name.endsWith("/program/" + program + ".glsl")) {
 				String defines = program.startsWith("dh_") ? "#define CUBISM_POINT_UP\n#define CUBISM_DH\n" : "#define CUBISM_POINT_UP\n";
-				return prependDefines(replaceUp(source, "cubismPointUp()"), defines);
+				String patched = replaceUp(source, "cubismPointUp()");
+				if (!program.startsWith("voxy_")) {
+					patched = patched.replace(
+						"float SdotU = dot(sunVec, upVec);",
+						"#ifdef CUBISM\nfloat SdotU = cubism_interplanetary != 0 ? 1.0 : dot(sunVec, upVec);\n#else\nfloat SdotU = dot(sunVec, upVec);\n#endif"
+					);
+				}
+				return prependDefines(patched, defines);
 			}
 		}
 		for (String program : CAMERA_UP_PROGRAMS) {
@@ -1289,5 +1342,9 @@ public final class CubeShaderPatch {
 		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cubism_centerY",
 			() -> CubeSky.active() ? CubeSky.centerY() : SeamClient.layout != null ? (float) SeamClient.layout.centerY : 0.0F);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cubism_orbit", CubeSky::orbit);
+		uniforms.uniform3f(UniformUpdateFrequency.PER_FRAME, "cubism_spaceSun", () -> new Vector3f(CubeSky.sun()));
+		uniforms.uniform3f(UniformUpdateFrequency.PER_FRAME, "cubism_spaceCam", () -> new Vector3f(CubeSky.interplanetaryCam()));
+		uniforms.uniform3f(UniformUpdateFrequency.PER_FRAME, "cubism_planetCenter", CubeSky::overworldCenter);
+		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cubism_planetRadius", CubeSky::overworldRadius);
 	}
 }

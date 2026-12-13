@@ -161,6 +161,7 @@ public abstract class MinecraftServerMixin {
 
 	@Inject(method = "prepareLevels", at = @At("TAIL"))
 	private void cubism$traceReady(CallbackInfo ci) {
+		dev.cubism.worldgen.StarterLaunchpadPlacer.placeIfNeeded(this.overworld());
 		LoadTrace.event("server: initial chunks done, server ready");
 	}
 

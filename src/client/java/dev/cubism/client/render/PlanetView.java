@@ -117,7 +117,7 @@ public final class PlanetView {
 		return faceMeshes(mc.level.dimension(), SeamClient.layout);
 	}
 
-	static @Nullable VertexBuffer @Nullable [] faceMeshes(ResourceKey<Level> dim, @Nullable SeamLayout layout) {
+	public static @Nullable VertexBuffer @Nullable [] faceMeshes(ResourceKey<Level> dim, @Nullable SeamLayout layout) {
 		Entry entry = ENTRIES.get(dim);
 		if (entry == null || entry.data == null || layout == null) {
 			return null;
