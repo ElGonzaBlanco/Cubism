@@ -221,7 +221,9 @@ public final class SeamLayout {
 
 	/** True for a generator whose settings store a cube in seam regions. */
 	public static boolean isSeam(NoiseBasedChunkGenerator generator) {
-		return generator.generatorSettings().is(CubismMod.SEAM_SETTINGS) || isNether(generator);
+		return generator.generatorSettings().is(CubismMod.SEAM_SETTINGS)
+			|| isNether(generator)
+			|| ((CubeSettings.Holder) (Object) generator).cubism$settings() != null;
 	}
 
 	public static boolean isNether(NoiseBasedChunkGenerator generator) {

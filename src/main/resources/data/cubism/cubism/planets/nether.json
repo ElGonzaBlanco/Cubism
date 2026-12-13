@@ -1,0 +1,13 @@
+{
+  "dimension": "minecraft:the_nether",
+  "center": [3000.0, 150.0, 0.0],
+  "atmosphere_color": "#9E1B1B",
+  "atmosphere_strength": 0.55,
+  "has_clouds": false,
+  "gravity_multiplier": 1.00,
+  "air_density_multiplier": 1.0,
+  "hazard": "none",
+  "visible_from_space": true,
+  "nether_style": true,
+  "gas_giant": false
+}

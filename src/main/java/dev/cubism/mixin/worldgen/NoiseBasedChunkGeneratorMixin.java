@@ -115,7 +115,7 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 		NoiseSettings column = this.cubism$column;
 		if (column == null) {
 			CubeSettings settings = this.cubism$settings;
-			int minY = settings == null || !((NoiseBasedChunkGenerator) (Object) this).generatorSettings().is(CubismMod.SEAM_SETTINGS)
+			int minY = settings == null || SeamLayout.isNether((NoiseBasedChunkGenerator) (Object) this)
 				? original.minY()
 				: Math.min(original.minY(), settings.columnMinY());
 			column = minY == original.minY() ? original

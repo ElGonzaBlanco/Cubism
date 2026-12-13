@@ -1,0 +1,13 @@
+{
+  "dimension": "minecraft:overworld",
+  "center": [0.0, 0.0, 0.0],
+  "atmosphere_color": "#73A6FF",
+  "atmosphere_strength": 0.6,
+  "has_clouds": true,
+  "gravity_multiplier": 1.0,
+  "air_density_multiplier": 1.0,
+  "hazard": "none",
+  "visible_from_space": true,
+  "nether_style": false,
+  "gas_giant": false
+}

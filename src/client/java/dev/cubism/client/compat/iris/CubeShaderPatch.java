@@ -31,6 +31,7 @@ public final class CubeShaderPatch {
 	private static final String MAIN_CLOUDS = "/lib/atmospherics/clouds/mainClouds.glsl";
 	private static final String UNBOUND_CLOUDS = "/lib/atmospherics/clouds/unboundClouds.glsl";
 	private static final String MAIN_FOG = "/lib/atmospherics/fog/mainFog.glsl";
+	private static final String NETHER_STORM = "/lib/atmospherics/netherStorm.glsl";
 	private static final String MAIN_LIGHTING = "/lib/lighting/mainLighting.glsl";
 	/** The programs that draw once for the whole view. They take the rounded up at the camera. */
 	private static final String[] CAMERA_UP_PROGRAMS = {
@@ -649,6 +650,9 @@ public final class CubeShaderPatch {
 			source = source.replace("        fog *= altitudeFactor;\n", "        fog *= altitudeFactor * (1.0 - cubismSpace());\n")
 				.replace("        #ifdef IRIS_FEATURE_FADE_VARIABLE\n", "        fog *= 1.0 - cubismSpace();\n\n        #ifdef IRIS_FEATURE_FADE_VARIABLE\n");
 		}
+		if (name.endsWith(NETHER_STORM)) {
+			return patchNetherStorm(source);
+		}
 		if (name.endsWith(MAIN_FOG) || name.endsWith("/program/gbuffers_terrain.glsl") || name.endsWith("/program/gbuffers_water.glsl")) {
 			source = source.replace("max(length(playerPos.xz), abs(playerPos.y))", "cubismBorderDist(playerPos)");
 		}
@@ -1072,6 +1076,54 @@ public final class CubeShaderPatch {
 		return source;
 	}
 
+	/**
+	 * Marches Complementary's volumetric Nether storm in canonical cube coordinates so the fog shell wraps the rounded
+	 * Nether planet and stays identical across face crossings.
+	 */
+	private static String patchNetherStorm(String source) {
+		source = source.replace(
+			"    #ifndef LOW_QUALITY_NETHER_STORM\n",
+			"""
+			    vec3 cubismOrigin = cameraPosition;
+			    #ifdef CUBISM
+			        if (cubism_dhActive != 0) {
+			            cubismOrigin = cubism_cubeFromFeet[3].xyz;
+			            nPlayerPos = normalize(mat3(cubism_cubeFromFeet) * nPlayerPos);
+			        }
+			    #endif
+
+			    #ifndef LOW_QUALITY_NETHER_STORM
+			""");
+		source = source.replace("vec3 tracePos = cameraPosition;", "vec3 tracePos = cubismOrigin;")
+			.replace("vec3 tracedPlayerPos = tracePos - cameraPosition;", "vec3 tracedPlayerPos = tracePos - cubismOrigin;");
+		return source.replace(
+			"""
+			        tracePosM = tracePosM * vec3(2.0, 0.5, 2.0);
+
+			        float traceAltitudeM = abs(tracePos.y - NETHER_STORM_LOWER_ALT);
+			        if (tracePos.y < NETHER_STORM_LOWER_ALT) traceAltitudeM *= 10.0;
+			""",
+			"""
+			        #ifdef CUBISM
+			            if (cubism_dhActive != 0) {
+			                vec3 cubismN = dot(tracePos, tracePos) > 1e-6 ? cubismNormal(tracePos) : vec3(0.0, 1.0, 0.0);
+			                tracePosM = 2.0 * tracePosM - 1.5 * dot(tracePosM, cubismN) * cubismN;
+			            } else {
+			                tracePosM = tracePosM * vec3(2.0, 0.5, 2.0);
+			            }
+			            float cubismTraceAlt = cubism_dhActive != 0
+			                ? cubism_centerY + cubism_core + length(max(abs(tracePos) - cubism_core, 0.0))
+			                : tracePos.y;
+			        #else
+			            tracePosM = tracePosM * vec3(2.0, 0.5, 2.0);
+			            float cubismTraceAlt = tracePos.y;
+			        #endif
+
+			        float traceAltitudeM = abs(cubismTraceAlt - NETHER_STORM_LOWER_ALT);
+			        if (cubismTraceAlt < NETHER_STORM_LOWER_ALT) traceAltitudeM *= 10.0;
+			""");
+	}
+
 	private static String replaceBetween(String source, String start, String end, java.util.function.UnaryOperator<String> edit) {
 		int from = source.indexOf(start);
 		int to = from < 0 ? -1 : source.indexOf(end, from);
@@ -1170,8 +1222,10 @@ public final class CubeShaderPatch {
 				return new Matrix4f(m[0], m[3], m[6], 0, m[1], m[4], m[7], 0, m[2], m[5], m[8], 0, m[9], m[10], m[11], 1);
 			});
 		}
-		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cubism_core", CubeSky::core);
-		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cubism_centerY", CubeSky::centerY);
+		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cubism_core",
+			() -> CubeSky.active() ? CubeSky.core() : SeamClient.layout != null ? Math.max(0.0F, SeamClient.layout.radius - SeamClient.layout.edgeRounding()) : 0.0F);
+		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cubism_centerY",
+			() -> CubeSky.active() ? CubeSky.centerY() : SeamClient.layout != null ? (float) SeamClient.layout.centerY : 0.0F);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cubism_orbit", CubeSky::orbit);
 	}
 }

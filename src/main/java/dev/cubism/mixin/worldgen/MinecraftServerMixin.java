@@ -74,6 +74,7 @@ public abstract class MinecraftServerMixin {
 	private void cubism$trackProgress(CallbackInfo ci) {
 		SeamLayout layout = SeamLayout.of(this.overworld());
 		if (layout != null) {
+			dev.cubism.space.PlanetRegistry.loadDefinitions(((MinecraftServer) (Object) this).getResourceManager());
 			dev.cubism.space.PlanetRegistry.rebuildFromServer();
 			CubeSettings settings = CubeSettings.of(this.overworld().getChunkSource().getGenerator());
 			LoadTrace.event("server: createLevels done, cube " + settings + ", spawn " + this.overworld().getSharedSpawnPos());
@@ -93,9 +94,17 @@ public abstract class MinecraftServerMixin {
 		if (layout == null) {
 			return;
 		}
-		// The map of the planet for the view from space is made on its own thread while the chunks load. A new world
-		// waits for it, so the planet shows from the first join.
-		CompletableFuture<byte[]> planet = PlanetMap.of(level);
+		// The maps of all cube planets for the view from space are made on background threads while the chunks load.
+		// A new world waits for them, so every planet shows from the first join without a mid-game stall.
+		MinecraftServer server = (MinecraftServer) (Object) this;
+		java.util.List<CompletableFuture<byte[]>> planetMaps = new java.util.ArrayList<>();
+		for (net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dim : SeamLayout.serverLevels().keySet()) {
+			ServerLevel planetLevel = server.getLevel(dim);
+			if (planetLevel != null) {
+				planetMaps.add(PlanetMap.of(planetLevel));
+			}
+		}
+		CompletableFuture<Void> allPlanets = CompletableFuture.allOf(planetMaps.toArray(CompletableFuture[]::new));
 		if (!this.cubism$newWorld) {
 			return;
 		}
@@ -114,7 +123,7 @@ public abstract class MinecraftServerMixin {
 		LoadTrace.event("server: pre-generation start, " + pregen.total() + " columns");
 		CubePregen.unsyncedWrites = true;
 		try {
-			while (!pregen.tick() || !planet.isDone()) {
+			while (!pregen.tick() || !allPlanets.isDone()) {
 				if (!this.isRunning()) {
 					return;
 				}

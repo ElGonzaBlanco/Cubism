@@ -4,6 +4,7 @@
 	"compatibilityLevel": "JAVA_21",
 	"plugin": "dev.cubism.mixin.CubismMixinPlugin",
 	"mixins": [
+		"block.BedBlockMixin",
 		"block.CollectingNeighborUpdaterMixin",
 		"block.CollectingShapeUpdateMixin",
 		"block.BlockUpdateHoldMixin",

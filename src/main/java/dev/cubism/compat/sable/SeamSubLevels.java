@@ -747,6 +747,8 @@ public final class SeamSubLevels {
 		if (layout == null) {
 			return;
 		}
+		dev.cubism.space.PlanetRegistry.PlanetEntry planetEntry = dev.cubism.space.PlanetRegistry.byDimension(level.dimension(), false);
+		double gMult = planetEntry != null ? planetEntry.gravityMultiplier() : 1.0;
 		double bevelRadius = Math.max(1.0, layout.gravity.turnRadius());
 		Vector3d deltaV = new Vector3d();
 		Vector3d deltaOmega = new Vector3d();
@@ -775,7 +777,7 @@ public final class SeamSubLevels {
 				continue;
 			}
 			double scale = mag * dt;
-			deltaV.set(dir.x * scale, (dir.y + 1.0) * scale, dir.z * scale);
+			deltaV.set(dir.x * scale * gMult, (dir.y * gMult + 1.0) * scale, dir.z * scale * gMult);
 			if (deltaV.lengthSquared() > 1.0E-12) {
 				pipeline.addLinearAndAngularVelocity(subLevel, deltaV, deltaOmega.zero());
 			}

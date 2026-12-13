@@ -133,9 +133,68 @@ public class CubismMod {
 				dev.cubism.compat.sable.SpaceGhostSubLevelSync.clear();
 			}
 		});
+		NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.AddReloadListenerEvent event) -> {
+			event.addListener((net.minecraft.server.packs.resources.ResourceManagerReloadListener) resourceManager -> {
+				dev.cubism.space.PlanetRegistry.loadDefinitions(resourceManager);
+				dev.cubism.space.PlanetRegistry.rebuildFromServer();
+			});
+		});
+		NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.EntityJoinLevelEvent event) -> {
+			if (!event.getLevel().isClientSide() && event.getEntity() instanceof net.minecraft.world.entity.LivingEntity living) {
+				applyPlanetAttributes(living, event.getLevel());
+			}
+		});
+		NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerChangedDimensionEvent event) -> {
+			applyPlanetAttributes(event.getEntity(), event.getEntity().level());
+		});
+		NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerRespawnEvent event) -> {
+			applyPlanetAttributes(event.getEntity(), event.getEntity().level());
+		});
+		NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.EntityTravelToDimensionEvent event) -> {
+			if (event.getDimension().equals(net.minecraft.world.level.Level.END)) {
+				event.setCanceled(true);
+			}
+		});
+		NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.player.PlayerInteractEvent.RightClickBlock event) -> {
+			if (event.getItemStack().is(net.minecraft.world.item.Items.ENDER_EYE)
+				&& event.getLevel().getBlockState(event.getPos()).is(net.minecraft.world.level.block.Blocks.END_PORTAL_FRAME)) {
+				event.setCanceled(true);
+				event.setCancellationResult(net.minecraft.world.InteractionResult.FAIL);
+			}
+		});
 
 		if (dist.isClient()) {
 			dev.cubism.client.CubismClient.init(modEventBus);
+		}
+	}
+
+	private static final ResourceLocation PLANET_GRAVITY_ID = ResourceLocation.fromNamespaceAndPath(MOD_ID, "planet_gravity");
+	private static final ResourceLocation PLANET_SAFE_FALL_ID = ResourceLocation.fromNamespaceAndPath(MOD_ID, "planet_safe_fall");
+
+	private static void applyPlanetAttributes(net.minecraft.world.entity.LivingEntity entity, net.minecraft.world.level.Level level) {
+		var gravityAttr = entity.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.GRAVITY);
+		var safeFallAttr = entity.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.SAFE_FALL_DISTANCE);
+		dev.cubism.space.PlanetRegistry.PlanetEntry entry = dev.cubism.space.PlanetRegistry.byDimension(level.dimension(), false);
+		float gMult = entry != null ? entry.gravityMultiplier() : 1.0F;
+		boolean defaultGravity = dev.cubism.space.PlanetRegistry.isSpace(level) || Math.abs(gMult - 1.0F) < 1.0E-4F;
+		if (gravityAttr != null) {
+			gravityAttr.removeModifier(PLANET_GRAVITY_ID);
+			if (!defaultGravity) {
+				gravityAttr.addTransientModifier(new net.minecraft.world.entity.ai.attributes.AttributeModifier(
+					PLANET_GRAVITY_ID, gMult - 1.0,
+					net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL
+				));
+			}
+		}
+		if (safeFallAttr != null) {
+			safeFallAttr.removeModifier(PLANET_SAFE_FALL_ID);
+			if (!defaultGravity && gMult < 1.0F) {
+				double safeFallMult = (1.0 / Math.max(0.1, gMult)) - 1.0;
+				safeFallAttr.addTransientModifier(new net.minecraft.world.entity.ai.attributes.AttributeModifier(
+					PLANET_SAFE_FALL_ID, safeFallMult,
+					net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL
+				));
+			}
 		}
 	}
 }

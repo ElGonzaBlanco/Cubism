@@ -438,6 +438,9 @@ public final class CubeSky {
 				a.distanceToSqr(INTERPLANETARY_CAM.x, INTERPLANETARY_CAM.y, INTERPLANETARY_CAM.z)
 			));
 			for (dev.cubism.space.PlanetRegistry.PlanetEntry planet : planets) {
+				if (!planet.visibleFromSpace()) {
+					continue;
+				}
 				SeamLayout planetLayout = SeamLayout.ofClient(planet.dimension());
 				@Nullable VertexBuffer @Nullable [] faces = PlanetView.faceMeshes(planet.dimension(), planetLayout);
 				if (faces == null || planetLayout == null) {

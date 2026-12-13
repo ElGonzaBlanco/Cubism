@@ -1,5 +1,6 @@
 package dev.cubism.client.compat.distanthorizons.mixin;
 
+import com.seibel.distanthorizons.api.enums.worldGeneration.EDhApiDistantGeneratorMode;
 import com.seibel.distanthorizons.api.objects.data.DhApiTerrainDataPoint;
 import com.seibel.distanthorizons.api.objects.data.IDhApiFullDataSource;
 import com.seibel.distanthorizons.common.wrappers.worldGeneration.DhRoughSurfaceGenerator_neoforge;
@@ -10,7 +11,9 @@ import com.seibel.distanthorizons.core.wrapperInterfaces.world.IBiomeWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.ILevelWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IServerLevelWrapper;
 import dev.cubism.cube.SeamLayout;
+import dev.cubism.space.PlanetRegistry;
 import java.util.ArrayList;
+import java.util.function.Consumer;
 import net.minecraft.world.level.Level;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -30,8 +33,18 @@ public abstract class DhRoughSurfaceMixin {
 	@Shadow @Final private IServerLevelWrapper serverLevelWrapper;
 	@Unique private static final ThreadLocal<SeamLayout> CUBISM$GEN_LAYOUT = new ThreadLocal<>();
 
-	@Inject(method = "generateSurface", at = @At("HEAD"))
-	private void cubism$beginGenerateSurface(CallbackInfo ci) {
+	@Inject(method = "generateSurface", at = @At("HEAD"), cancellable = true)
+	private void cubism$beginGenerateSurface(
+		int chunkX, int chunkZ, int minY, int maxY, byte detailLevel,
+		IDhApiFullDataSource dataSource, EDhApiDistantGeneratorMode generatorMode,
+		Consumer<IDhApiFullDataSource> dataSourceConsumer, CallbackInfo ci
+	) {
+		Object mcLevel = this.serverLevelWrapper != null ? this.serverLevelWrapper.getWrappedMcObject() : null;
+		if (mcLevel instanceof Level level && PlanetRegistry.isSpace(level)) {
+			dataSourceConsumer.accept(dataSource);
+			ci.cancel();
+			return;
+		}
 		CUBISM$GEN_LAYOUT.set(cubism$layoutOf(this.serverLevelWrapper));
 	}
 
@@ -66,6 +79,13 @@ public abstract class DhRoughSurfaceMixin {
 		boolean snow, IBlockStateWrapper surfaceBlock, IBiomeWrapper biome, int relativeMaxHeight, int relX, int relZ,
 		CallbackInfo ci
 	) {
+		Object mcLevel = this.serverLevelWrapper != null ? this.serverLevelWrapper.getWrappedMcObject() : null;
+		if ((mcLevel instanceof Level level && PlanetRegistry.isSpace(level))
+			|| (this.serverLevelWrapper != null && solidHeight <= this.serverLevelWrapper.getMinHeight())) {
+			dataPoints.clear();
+			ci.cancel();
+			return;
+		}
 		SeamLayout layout = cubism$layoutOf(this.serverLevelWrapper);
 		if (layout == null || !(dataSource instanceof FullDataSourceV2 full)) {
 			return;

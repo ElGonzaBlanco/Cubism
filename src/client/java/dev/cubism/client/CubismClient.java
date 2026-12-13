@@ -90,14 +90,23 @@ public class CubismClient {
 		CubeNetworking.planetHandler = PlanetView::receive;
 		CubeNetworking.planetsHandler = payload -> {
 			dev.cubism.space.PlanetRegistry.setClient(payload.planets());
+			SeamLayout overworld = SeamLayout.ofClient(net.minecraft.world.level.Level.OVERWORLD);
 			for (dev.cubism.space.PlanetRegistry.PlanetEntry entry : payload.planets()) {
-				if (entry.nether() && SeamLayout.ofClient(entry.dimension()) == null) {
-					SeamLayout overworld = SeamLayout.ofClient(net.minecraft.world.level.Level.OVERWORLD);
+				if (SeamLayout.ofClient(entry.dimension()) != null) {
+					continue;
+				}
+				if (entry.nether()) {
 					if (overworld != null) {
 						SeamLayout.registerClient(entry.dimension(), SeamLayout.nether(overworld));
 					}
+				} else {
+					SeamLayout.registerClient(entry.dimension(), new SeamLayout(
+						entry.diameterChunks(), entry.deepslateDepth(), entry.coreDepth()
+					));
 				}
 			}
+			ClientLevel level = Minecraft.getInstance().level;
+			SeamClient.layout = level == null ? null : SeamLayout.of(level);
 		};
 
 		if (SeamClient.SABLE) {

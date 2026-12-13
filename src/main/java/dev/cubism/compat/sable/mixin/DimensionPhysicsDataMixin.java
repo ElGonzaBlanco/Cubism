@@ -39,7 +39,12 @@ public abstract class DimensionPhysicsDataMixin {
 			return base;
 		}
 		Vec3 dir = SeamSubLevels.planetaryGravityDirection(layout, pos.x(), pos.y(), pos.z());
-		return dir == null ? base.set(0.0, 0.0, 0.0) : base.set(dir.x * mag, dir.y * mag, dir.z * mag);
+		if (dir == null) {
+			return base.set(0.0, 0.0, 0.0);
+		}
+		dev.cubism.space.PlanetRegistry.PlanetEntry entry = dev.cubism.space.PlanetRegistry.byDimension(level.dimension(), level.isClientSide());
+		double gMult = entry != null ? entry.gravityMultiplier() : 1.0;
+		return base.set(dir.x * mag * gMult, dir.y * mag * gMult, dir.z * mag * gMult);
 	}
 
 	@WrapMethod(method = "getAirPressure(Lnet/minecraft/world/level/Level;Lorg/joml/Vector3dc;)D")
@@ -54,6 +59,9 @@ public abstract class DimensionPhysicsDataMixin {
 			return original.call(level, pos);
 		}
 		double h = layout.gravity.levelHeight(pos.x(), pos.y(), pos.z());
-		return original.call(level, new Vector3d(pos.x(), h, pos.z()));
+		double pressure = original.call(level, new Vector3d(pos.x(), h, pos.z()));
+		dev.cubism.space.PlanetRegistry.PlanetEntry entry = dev.cubism.space.PlanetRegistry.byDimension(level.dimension(), level.isClientSide());
+		double airMult = entry != null ? entry.airDensityMultiplier() : 1.0;
+		return pressure * airMult;
 	}
 }
