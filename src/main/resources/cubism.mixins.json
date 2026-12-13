@@ -33,6 +33,7 @@
 		"entity.ExperienceOrbMixin",
 		"entity.FallingBlockMixin",
 		"entity.LivingEntityMixin",
+		"entity.LivingEntityOxygenMixin",
 		"entity.PlayerMixin",
 		"item.BlockItemMixin",
 		"item.BlockPlaceContextMixin",

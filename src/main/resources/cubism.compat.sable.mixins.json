@@ -17,6 +17,7 @@
 		"SableChunkMapMixin",
 		"SableServerGamePacketMixin",
 		"SableServerPlayerMixin",
+		"ShipBedRespawnMixin",
 		"ServerSubLevelMixin",
 		"ServerboundMovePlayerPacketAccessor",
 		"SubLevelEntityCollisionMixin",

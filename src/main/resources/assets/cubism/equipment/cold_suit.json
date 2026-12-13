@@ -1,0 +1,19 @@
+{
+  "layers": {
+    "humanoid": [
+      {
+        "texture": "cubism:cold_suit"
+      }
+    ],
+    "humanoid_baby": [
+      {
+        "texture": "cubism:cold_suit"
+      }
+    ],
+    "humanoid_leggings": [
+      {
+        "texture": "cubism:cold_suit"
+      }
+    ]
+  }
+}

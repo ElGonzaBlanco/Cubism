@@ -47,6 +47,7 @@ public final class CubeNetworking {
 	public static Consumer<SpaceGhostSyncPayload> spaceGhostSyncHandler = p -> {};
 	public static Consumer<SpaceGhostPosePayload> spaceGhostPoseHandler = p -> {};
 	public static Consumer<SpaceGhostRemovePayload> spaceGhostRemoveHandler = p -> {};
+	public static Consumer<ShipWaypointPayload> shipWaypointHandler = p -> {};
 
 	private CubeNetworking() {}
 
@@ -231,6 +232,27 @@ public final class CubeNetworking {
 		}
 	}
 
+	/** Syncs a player's linked ship position and dimension for the always-on HUD waypoint. */
+	public record ShipWaypointPayload(
+		UUID subId, ResourceKey<Level> dim, double x, double y, double z, boolean valid
+	) implements CustomPacketPayload {
+		public static final Type<ShipWaypointPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(CubismMod.MOD_ID, "ship_waypoint"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, ShipWaypointPayload> CODEC = StreamCodec.composite(
+			UUIDUtil.STREAM_CODEC, ShipWaypointPayload::subId,
+			ResourceKey.streamCodec(Registries.DIMENSION), ShipWaypointPayload::dim,
+			ByteBufCodecs.DOUBLE, ShipWaypointPayload::x,
+			ByteBufCodecs.DOUBLE, ShipWaypointPayload::y,
+			ByteBufCodecs.DOUBLE, ShipWaypointPayload::z,
+			ByteBufCodecs.BOOL, ShipWaypointPayload::valid,
+			ShipWaypointPayload::new
+		);
+
+		@Override
+		public Type<ShipWaypointPayload> type() {
+			return TYPE;
+		}
+	}
+
 	private record PendingMovingBlock(ServerLevel level, MovingBlockPayload payload) {}
 
 	private static final List<PendingMovingBlock> PENDING_MOVING_BLOCKS = new ArrayList<>();
@@ -257,6 +279,7 @@ public final class CubeNetworking {
 			registrar.playToClient(SpaceGhostSyncPayload.TYPE, SpaceGhostSyncPayload.CODEC, (payload, context) -> spaceGhostSyncHandler.accept(payload));
 			registrar.playToClient(SpaceGhostPosePayload.TYPE, SpaceGhostPosePayload.CODEC, (payload, context) -> spaceGhostPoseHandler.accept(payload));
 			registrar.playToClient(SpaceGhostRemovePayload.TYPE, SpaceGhostRemovePayload.CODEC, (payload, context) -> spaceGhostRemoveHandler.accept(payload));
+			registrar.playToClient(ShipWaypointPayload.TYPE, ShipWaypointPayload.CODEC, (payload, context) -> shipWaypointHandler.accept(payload));
 		});
 
 		NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> {
@@ -289,6 +312,9 @@ public final class CubeNetworking {
 			}
 			dev.cubism.space.SpaceTransition.markCooldown(player.getUUID(), player.level().getGameTime() + 40L);
 			MinecraftServer server = player.server;
+			if (CubismMod.SABLE) {
+				dev.cubism.compat.sable.ShipLinkSavedData.get(server).syncPlayer(player);
+			}
 			if (SeamLayout.of(server.overworld()) != null) {
 				PlanetRegistry.rebuildFromServer();
 				CubeSettings settings = CubeSettings.of(server.overworld().getChunkSource().getGenerator());

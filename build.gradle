@@ -106,6 +106,7 @@ dependencies {
 			include 'META-INF/jarjar/veil-neoforge-*.jar'
 		}.files
 	})
+	compileOnly files("run/mods/corpse-neoforge-1.21.1-1.1.22.jar")
 }
 
 processResources {

@@ -1,0 +1,21 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "key": {
+    "I": {
+      "item": "minecraft:iron_ingot"
+    },
+    "W": {
+      "item": "minecraft:white_wool"
+    }
+  },
+  "pattern": [
+    "I I",
+    "IWI",
+    "III"
+  ],
+  "result": {
+    "count": 1,
+    "id": "cubism:space_chestplate"
+  }
+}

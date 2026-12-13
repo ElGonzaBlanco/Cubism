@@ -38,6 +38,10 @@ public class CubismClient {
 				net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("cubism", "space_boundary"),
 				dev.cubism.client.render.SpaceBoundaryHud::render
 			);
+			event.registerAboveAll(
+				net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("cubism", "ship_waypoint"),
+				dev.cubism.client.render.ShipWaypointHud::render
+			);
 		});
 		modEventBus.addListener((net.neoforged.neoforge.client.event.RegisterDimensionSpecialEffectsEvent event) -> {
 			event.register(dev.cubism.CubismMod.SPACE_EFFECTS, new net.minecraft.client.renderer.DimensionSpecialEffects(Float.NaN, false, net.minecraft.client.renderer.DimensionSpecialEffects.SkyType.NORMAL, false, false) {
@@ -116,6 +120,10 @@ public class CubismClient {
 			CubeNetworking.spaceGhostRemoveHandler = dev.cubism.client.compat.sable.SpaceGhostSubLevels::handleRemove;
 			NeoForge.EVENT_BUS.addListener(dev.cubism.client.compat.sable.SpaceGhostSubLevels::onRenderStage);
 		}
+		CubeNetworking.shipWaypointHandler = dev.cubism.client.render.ShipWaypointHud::setWaypoint;
+		NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
+			dev.cubism.client.render.ShipWaypointHud.clear();
+		});
 
 		CubeNetworking.movingBlockHandler = payload -> {
 			ClientLevel level = Minecraft.getInstance().level;
@@ -144,6 +152,16 @@ public class CubismClient {
 				if (SeamClient.SABLE && !dev.cubism.space.PlanetRegistry.isSpace(level)) {
 					dev.cubism.client.compat.sable.SpaceGhostSubLevels.clear();
 				}
+			}
+		});
+
+		NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> {
+			Minecraft client = Minecraft.getInstance();
+			if (!client.isPaused() && client.player != null && client.level != null
+				&& client.player.tickCount % 100 == 0
+				&& client.player.getTicksFrozen() > 40
+				&& dev.cubism.suits.EnvironmentHazardHandler.isCold(client.level)) {
+				client.player.playSound(net.minecraft.sounds.SoundEvents.BREEZE_IDLE_AIR, 0.25F, 0.85F);
 			}
 		});
 

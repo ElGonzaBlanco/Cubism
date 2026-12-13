@@ -1,0 +1,24 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "key": {
+    "B": {
+      "item": "minecraft:blue_ice"
+    },
+    "I": {
+      "item": "cubism:space_ingot"
+    },
+    "S": {
+      "item": "cubism:space_boots"
+    }
+  },
+  "pattern": [
+    "BIB",
+    "ISI",
+    "BIB"
+  ],
+  "result": {
+    "count": 1,
+    "id": "cubism:cold_boots"
+  }
+}

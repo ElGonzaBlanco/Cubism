@@ -1,6 +1,8 @@
 package dev.cubism.core;
 
 import dev.cubism.CubismMod;
+import dev.cubism.ship.ShipRecallPadBlock;
+import dev.cubism.ship.ShipTransponderBlock;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
@@ -27,6 +29,20 @@ public final class CoreBlocks {
 	);
 	public static final DeferredItem<Item> BUDDING_BEDROCK_ITEM = ITEMS.register(
 		"budding_bedrock", () -> new BlockItem(BUDDING_BEDROCK.get(), new Item.Properties())
+	);
+
+	public static final DeferredBlock<Block> SHIP_TRANSPONDER = BLOCKS.register(
+		"ship_transponder", () -> new ShipTransponderBlock(BlockBehaviour.Properties.ofFullCopy(Blocks.IRON_BLOCK).strength(3.0F, 6.0F))
+	);
+	public static final DeferredItem<Item> SHIP_TRANSPONDER_ITEM = ITEMS.register(
+		"ship_transponder", () -> new BlockItem(SHIP_TRANSPONDER.get(), new Item.Properties())
+	);
+
+	public static final DeferredBlock<Block> SHIP_RECALL_PAD = BLOCKS.register(
+		"ship_recall_pad", () -> new ShipRecallPadBlock(BlockBehaviour.Properties.ofFullCopy(Blocks.IRON_BLOCK).strength(3.0F, 6.0F))
+	);
+	public static final DeferredItem<Item> SHIP_RECALL_PAD_ITEM = ITEMS.register(
+		"ship_recall_pad", () -> new BlockItem(SHIP_RECALL_PAD.get(), new Item.Properties())
 	);
 
 	private CoreBlocks() {}

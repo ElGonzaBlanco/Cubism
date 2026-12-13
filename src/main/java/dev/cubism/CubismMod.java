@@ -2,6 +2,7 @@ package dev.cubism;
 
 import dev.cubism.core.CoreBlocks;
 import dev.cubism.core.CoreCavern;
+import dev.cubism.core.CoreTabs;
 import dev.cubism.cube.CubePlanetMath;
 import dev.cubism.gravity.GravityLock;
 import dev.cubism.loot.ExtraItemSources;
@@ -9,6 +10,8 @@ import dev.cubism.network.CubeNetworking;
 import dev.cubism.seam.SeamCrossing;
 import dev.cubism.seam.SeamLight;
 import dev.cubism.seam.SeamTrackingView;
+import dev.cubism.suits.EnvironmentHazardHandler;
+import dev.cubism.suits.SpaceSuits;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -106,7 +109,13 @@ public class CubismMod {
 		CoreBlocks.register(modEventBus);
 		ExtraItemSources.register(modEventBus);
 		GravityLock.register(modEventBus);
+		SpaceSuits.register(modEventBus);
+		CoreTabs.register(modEventBus);
+		EnvironmentHazardHandler.register();
 		CubeNetworking.register(modEventBus);
+		if (SABLE && net.neoforged.fml.ModList.get().isLoaded("corpse")) {
+			dev.cubism.compat.corpse.CorpseSableCompat.register();
+		}
 
 		NeoForge.EVENT_BUS.addListener((ChunkEvent.Load event) -> {
 			if (event.getLevel() instanceof ServerLevel level && event.getChunk() instanceof LevelChunk chunk) {
@@ -120,6 +129,8 @@ public class CubismMod {
 				if (SABLE) {
 					dev.cubism.compat.sable.SeamSubLevels.tickPendingMounts(level);
 					dev.cubism.compat.sable.SpaceGhostSubLevelSync.tick(level);
+					dev.cubism.compat.sable.ShipLinkSavedData.tickLevel(level);
+					dev.cubism.compat.sable.ShipRecallService.tick(level);
 				}
 				if (level.getGameTime() % SeamTrackingView.REFRESH_TICKS == 0) {
 					SeamTrackingView.refreshTickets(level);
@@ -131,6 +142,7 @@ public class CubismMod {
 			if (SABLE) {
 				dev.cubism.compat.sable.SeamSubLevels.clearPendingMounts();
 				dev.cubism.compat.sable.SpaceGhostSubLevelSync.clear();
+				dev.cubism.compat.sable.ShipRecallService.clear();
 			}
 		});
 		NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.AddReloadListenerEvent event) -> {
