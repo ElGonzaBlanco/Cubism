@@ -183,11 +183,23 @@ public final class ShipRecallService {
 		SubLevelHoldingChunkMap holdingMap = container.getHoldingChunkMap();
 		HoldingSubLevel holding = holdingMap.getHoldingSubLevel(subLevelId);
 		if (holding != null && holding.pointer() != null) {
-			holdingMap.loadHoldingSubLevel(holding);
-		}
-		if (container.getSubLevel(subLevelId) == null) {
-			holdingMap.updateChunkStatus(cp, true);
+			holdingMap.updateChunkStatus(holding.pointer().chunkPos(), true);
 			holdingMap.processChanges();
+		} else {
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					holdingMap.updateChunkStatus(new ChunkPos(chunkX + dx, chunkZ + dz), true);
+				}
+			}
+			holdingMap.processChanges();
+			holding = holdingMap.getHoldingSubLevel(subLevelId);
+			if (holding != null && holding.pointer() != null && container.getSubLevel(subLevelId) == null) {
+				holdingMap.updateChunkStatus(holding.pointer().chunkPos(), true);
+				holdingMap.processChanges();
+			}
+		}
+		if (container.getSubLevel(subLevelId) == null && holding != null) {
+			holdingMap.loadHoldingSubLevel(holding);
 		}
 		return container.getSubLevel(subLevelId) instanceof ServerSubLevel loaded && !loaded.isRemoved() ? loaded : null;
 	}

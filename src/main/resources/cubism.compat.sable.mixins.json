@@ -15,6 +15,7 @@
 		"SablePlayerListMixin",
 		"SableReachMixin",
 		"SableChunkMapMixin",
+		"SableHoldingMapMixin",
 		"SableServerGamePacketMixin",
 		"SableServerPlayerMixin",
 		"ShipBedRespawnMixin",
