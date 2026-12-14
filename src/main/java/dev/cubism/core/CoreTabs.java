@@ -1,6 +1,9 @@
 package dev.cubism.core;
 
 import dev.cubism.CubismMod;
+import dev.cubism.gas.GasFluids;
+import dev.cubism.gas.GasHarvesterBlockEntity;
+import dev.cubism.gas.SkyMantaEntity;
 import dev.cubism.gravity.GravityLock;
 import dev.cubism.space.SpaceResources;
 import dev.cubism.suits.SpaceSuits;
@@ -38,6 +41,17 @@ public final class CoreTabs {
 				output.accept(SpaceResources.SPACE_ORE_ITEM.get());
 				output.accept(SpaceResources.RAW_SPACE_ORE.get());
 				output.accept(SpaceResources.SPACE_INGOT.get());
+				output.accept(SpaceResources.DENSE_ICE_ORE_ITEM.get());
+				output.accept(SpaceResources.DENSE_ICE_ALLOY.get());
+				output.accept(SpaceResources.NETHER_CRUST_ITEM.get());
+				output.accept(SpaceResources.SUB_CRUST_ORE_ITEM.get());
+				output.accept(SpaceResources.RAW_SUB_CRUST_METAL.get());
+				output.accept(SpaceResources.SUB_CRUST_INGOT.get());
+				output.accept(SpaceResources.PLANETARY_CUTTING_WHEEL_ITEM.get());
+				output.accept(GasHarvesterBlockEntity.ITEM.get());
+				output.accept(GasFluids.CONDENSED_GAS_BUCKET.get());
+				output.accept(SkyMantaEntity.SKY_MEMBRANE.get());
+				output.accept(SkyMantaEntity.SKY_MANTA_SPAWN_EGG.get());
 			})
 			.build()
 	);

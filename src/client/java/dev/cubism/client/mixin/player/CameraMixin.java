@@ -63,6 +63,7 @@ public abstract class CameraMixin {
 	@Shadow @Final private Vector3f left;
 
 	@Shadow protected abstract void setPosition(double x, double y, double z);
+	@Shadow public abstract net.minecraft.core.BlockPos getBlockPosition();
 
 	@Unique private Entity cubism$lastEntity;
 	@Unique private final Quaternionf cubism$correction = new Quaternionf();
@@ -346,5 +347,17 @@ public abstract class CameraMixin {
 		Vector3f eye = new Vector3f(0.0F, Mth.lerp(partialTicks, this.eyeHeightOld, this.eyeHeight), 0.0F);
 		eyeFrame.transform(eye);
 		this.setPosition(feet.x + eye.x, feet.y + eye.y, feet.z + eye.z);
+	}
+
+	@Inject(method = "getFluidInCamera", at = @At("RETURN"), cancellable = true)
+	private void cubism$denseGasAsWater(CallbackInfoReturnable<net.minecraft.world.level.material.FogType> cir) {
+		if (cir.getReturnValue() != net.minecraft.world.level.material.FogType.NONE || this.entity == null) {
+			return;
+		}
+		var fluid = this.entity.level().getFluidState(this.getBlockPosition());
+		var type = fluid.getFluidType();
+		if (type == dev.cubism.gas.GasFluids.DENSE_GAS_TYPE.get() || type == dev.cubism.gas.GasFluids.CONDENSED_GAS_TYPE.get()) {
+			cir.setReturnValue(net.minecraft.world.level.material.FogType.WATER);
+		}
 	}
 }

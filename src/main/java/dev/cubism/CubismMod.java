@@ -111,6 +111,9 @@ public class CubismMod {
 		SpaceChunkGenerator.register(modEventBus);
 		CoreBlocks.register(modEventBus);
 		SpaceResources.register(modEventBus);
+		dev.cubism.gas.GasFluids.register(modEventBus);
+		dev.cubism.gas.SkyMantaEntity.register(modEventBus);
+		dev.cubism.gas.GasHarvesterBlockEntity.register(modEventBus);
 		ExtraItemSources.register(modEventBus);
 		GravityLock.register(modEventBus);
 		SpaceSuits.register(modEventBus);
@@ -119,6 +122,9 @@ public class CubismMod {
 		CubeNetworking.register(modEventBus);
 		if (SABLE && net.neoforged.fml.ModList.get().isLoaded("corpse")) {
 			dev.cubism.compat.corpse.CorpseSableCompat.register();
+		}
+		if (net.neoforged.fml.ModList.get().isLoaded("offroad")) {
+			dev.cubism.compat.offroad.OffroadCompat.register(modEventBus);
 		}
 
 		NeoForge.EVENT_BUS.addListener((ChunkEvent.Load event) -> {
@@ -169,7 +175,14 @@ public class CubismMod {
 		NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.EntityTravelToDimensionEvent event) -> {
 			if (event.getDimension().equals(net.minecraft.world.level.Level.END)) {
 				event.setCanceled(true);
+			} else if (event.getDimension().equals(net.minecraft.world.level.Level.NETHER)
+				&& event.getEntity().portalProcess != null
+				&& event.getEntity().portalProcess.isInsidePortalThisTick()) {
+				event.setCanceled(true);
 			}
+		});
+		NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.BlockEvent.PortalSpawnEvent event) -> {
+			event.setCanceled(true);
 		});
 		NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.player.PlayerInteractEvent.RightClickBlock event) -> {
 			if (event.getItemStack().is(net.minecraft.world.item.Items.ENDER_EYE)

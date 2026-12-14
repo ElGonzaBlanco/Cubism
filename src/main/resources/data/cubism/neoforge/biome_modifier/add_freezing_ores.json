@@ -1,0 +1,12 @@
+{
+  "type": "neoforge:add_features",
+  "biomes": [
+    "cubism:cryo_glacier",
+    "cubism:cryo_peaks"
+  ],
+  "features": [
+    "cubism:ore_freezing_diamond",
+    "cubism:ore_freezing_lapis"
+  ],
+  "step": "underground_ores"
+}

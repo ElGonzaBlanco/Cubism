@@ -57,6 +57,7 @@ public final class CubeSky {
 	private static final double ORBIT_START = 64.0;
 	private static final double ORBIT_SPAN = 400.0;
 	private static float orbit;
+	private static float gasPlanetFade;
 	private static float planetSkyEnd = 1.0F;
 	private static float fogClear;
 	private static final double FOG_CLEAR_SPAN = 20.0;
@@ -251,6 +252,7 @@ public final class CubeSky {
 		active = layout != null;
 		if (!active) {
 			orbit = 0.0F;
+			gasPlanetFade = 0.0F;
 			fogClear = 0.0F;
 			return;
 		}
@@ -281,6 +283,16 @@ public final class CubeSky {
 		double over = Math.sqrt(sq(cubeX - Math.clamp(cubeX, -core, core)) + sq(cubeY - Math.clamp(cubeY, -core, core))
 			+ sq(cubeZ - Math.clamp(cubeZ, -core, core))) - CubeTime.EDGE_BLEND - ORBIT_START;
 		orbit = (float) Mth.smoothstep(Mth.clamp(over / ORBIT_SPAN, 0.0, 1.0));
+		dev.cubism.space.PlanetRegistry.PlanetEntry planetEntry = dev.cubism.space.PlanetRegistry.byDimension(level.dimension(), true);
+		if (planetEntry != null && planetEntry.gasGiant()) {
+			double altAboveSurface = Math.max(0.0, over + ORBIT_START);
+			double renderDistBlocks = Minecraft.getInstance().options.getEffectiveRenderDistance() * 16.0;
+			double fadeStart = Math.max(8.0, renderDistBlocks * 0.45 - layout.radius * 0.5);
+			double fadeSpan = Math.max(24.0, renderDistBlocks * 0.25);
+			gasPlanetFade = (float) Mth.smoothstep(Mth.clamp((altAboveSurface - fadeStart) / fadeSpan, 0.0, 1.0));
+		} else {
+			gasPlanetFade = 0.0F;
+		}
 		double aboveAir = over + ORBIT_START - (layout.stratosphereTop() - layout.radius);
 		double ax = Math.abs(cubeX);
 		double ay = Math.abs(cubeY);
@@ -309,20 +321,40 @@ public final class CubeSky {
 			texture.setFilter(true, false);
 			table = texture;
 		}
-		Vec3 baseFogSample = sampleBaseFog(level, sample);
-		Vec3 baseFogPlanet = orbit > 0.0F ? sampleBaseFog(level, planet) : Vec3.ZERO;
+		boolean gasGiant = planetEntry != null && planetEntry.gasGiant();
+		Vec3 gasFogBase = Vec3.ZERO;
+		Vec3 gasSkyBase = Vec3.ZERO;
+		if (gasGiant) {
+			int atmo = planetEntry.atmosphereColor();
+			float ar = ((atmo >> 16) & 0xFF) / 255.0F;
+			float ag = ((atmo >> 8) & 0xFF) / 255.0F;
+			float ab = (atmo & 0xFF) / 255.0F;
+			gasFogBase = new Vec3(ar, ag, ab);
+			gasSkyBase = new Vec3(ar * 0.72F, ag * 0.64F, ab * 0.60F);
+		}
+		Vec3 baseFogSample = gasGiant ? gasFogBase : sampleBaseFog(level, sample);
+		Vec3 baseFogPlanet = gasGiant ? gasFogBase : (orbit > 0.0F ? sampleBaseFog(level, planet) : Vec3.ZERO);
 		float maxStars = 0.0F;
 		float maxSky = 1.0E-4F;
 		for (int i = 0; i < TABLE_SIZE; i++) {
 			long sampleTicks = (long) i * CubeTime.DAY_TICKS / TABLE_SIZE;
-			Vec3 sky = sampleAt(time, sampleTicks, () -> level.getSkyColor(sample, partialTicks));
+			Vec3 sky;
+			if (gasGiant) {
+				final Vec3 skyBase = gasSkyBase;
+				sky = sampleAt(time, sampleTicks, () -> {
+					float sunHeight = Mth.clamp(Mth.cos(level.getTimeOfDay(partialTicks) * ((float) Math.PI * 2F)) * 2.0F + 0.5F, 0.0F, 1.0F);
+					return level.effects().getBrightnessDependentFogColor(skyBase, sunHeight);
+				});
+			} else {
+				sky = sampleAt(time, sampleTicks, () -> level.getSkyColor(sample, partialTicks));
+			}
 			Vec3 fog = sampleAt(time, sampleTicks, () -> {
 				float sunHeight = Mth.clamp(Mth.cos(level.getTimeOfDay(partialTicks) * ((float) Math.PI * 2F)) * 2.0F + 0.5F, 0.0F, 1.0F);
 				return level.effects().getBrightnessDependentFogColor(baseFogSample, sunHeight);
 			});
 			float stars = sampleAt(time, sampleTicks, () -> level.getStarBrightness(partialTicks));
 			float[] glow = sampleAt(time, sampleTicks, () -> level.effects().getSunriseColor(level.getTimeOfDay(partialTicks), partialTicks));
-			if (orbit > 0.0F) {
+			if (orbit > 0.0F && !gasGiant) {
 				Vec3 planetSky = sampleAt(time, sampleTicks, () -> level.getSkyColor(planet, partialTicks));
 				Vec3 planetFog = sampleAt(time, sampleTicks, () -> {
 					float sunHeight = Mth.clamp(Mth.cos(level.getTimeOfDay(partialTicks) * ((float) Math.PI * 2F)) * 2.0F + 0.5F, 0.0F, 1.0F);
@@ -356,7 +388,9 @@ public final class CubeSky {
 		texture.upload();
 		starMax = Math.max(maxStars, 0.01F);
 
-		Vec3 cameraSky = level.getSkyColor(sample, partialTicks);
+		Vec3 cameraSky = gasGiant
+			? level.effects().getBrightnessDependentFogColor(gasSkyBase, Mth.clamp(Mth.cos(level.getTimeOfDay(partialTicks) * ((float) Math.PI * 2F)) * 2.0F + 0.5F, 0.0F, 1.0F))
+			: level.getSkyColor(sample, partialTicks);
 		float daylight = (float) Math.max(cameraSky.x, Math.max(cameraSky.y, cameraSky.z)) / maxSky;
 		moonBrightness = Mth.lerp(orbit, 1.0F - 0.85F * Mth.clamp(daylight, 0.0F, 1.0F), 1.0F);
 	}
@@ -510,10 +544,17 @@ public final class CubeSky {
 				));
 				float coreSize = planetLayout.radius - planetLayout.edgeRounding();
 				float edgeSize = planetLayout.edgeRounding();
+				boolean isOverworld = planet.dimension().equals(net.minecraft.world.level.Level.OVERWORLD);
 				drawPlanetAtmosphere(modelView, projection, coreSize, edgeSize, planet.atmosphereColor(), planet.atmosphereStrength(), fade);
-				drawPlanetFaces(modelView, projection, shader, faces, planetLayout, coreSize, edgeSize, planet.atmosphereColor(), planet.atmosphereStrength(), fade, true);
+				drawPlanetFaces(modelView, projection, shader, faces, planetLayout, coreSize, edgeSize, planet.atmosphereColor(), planet.atmosphereStrength(), fade, !isOverworld);
 				if (planet.hasClouds()) {
 					drawPlanetClouds(modelView, projection, coreSize, edgeSize, planet.atmosphereColor(), planet.atmosphereStrength(), fade);
+				}
+				if (isOverworld) {
+					AsteroidRingView.render(modelView, projection, FRAME, SUN, 0.80F * fade, 1.0F * fade);
+					RenderSystem.depthMask(true);
+					RenderSystem.clear(org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+					RenderSystem.depthMask(false);
 				}
 			}
 		} finally {
@@ -521,10 +562,11 @@ public final class CubeSky {
 		}
 	}
 
-	/** Draws the coarse planet(s) over the stars, when in orbit or {@code cubism:space}. */
+	/** Draws the coarse planet(s) over the stars, when in orbit, {@code cubism:space}, or high over a Gas Giant. */
 	public static void renderPlanet(Matrix4f modelView, Matrix4f projection) {
 		ShaderInstance shader = PlanetView.shader;
-		if (orbit <= 0.0F || shader == null) {
+		float planetFade = interplanetary ? orbit : Math.max(orbit, gasPlanetFade);
+		if (planetFade <= 0.0F || shader == null) {
 			return;
 		}
 		if (interplanetary) {
@@ -575,7 +617,7 @@ public final class CubeSky {
 		float coreSize = layout.radius - layout.edgeRounding();
 		float edgeSize = layout.edgeRounding();
 		drawPlanetAtmosphere(modelView, projection, coreSize, edgeSize, atmoColor, atmoStrength, orbit);
-		drawPlanetFaces(modelView, projection, shader, faces, layout, coreSize, edgeSize, atmoColor, atmoStrength, orbit, true);
+		drawPlanetFaces(modelView, projection, shader, faces, layout, coreSize, edgeSize, atmoColor, atmoStrength, planetFade, true);
 		if (entry == null || entry.hasClouds()) {
 			drawPlanetClouds(modelView, projection, coreSize, edgeSize, atmoColor, atmoStrength, orbit);
 		}

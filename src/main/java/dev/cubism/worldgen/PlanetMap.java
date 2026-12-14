@@ -37,7 +37,7 @@ public final class PlanetMap {
 	private static final int STONE_ABOVE = 80;
 	/** The temperature at and under which a biome snows, as the snowy biomes of shader packs. */
 	private static final float COLD = 0.15F;
-	private static final int CACHE_MAGIC = 0x43554253;
+	private static final int CACHE_MAGIC = 0x43554255;
 	private static final int CACHE_HEADER_BYTES = 24;
 	private static final int EXPECTED_BYTES = SeamLayout.FACES.length * (CELLS + 1) * (CELLS + 1) * BYTES_PER_NODE;
 	private static final java.util.Map<net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>, CompletableFuture<byte[]>> PENDING = new java.util.concurrent.ConcurrentHashMap<>();
@@ -127,7 +127,10 @@ public final class PlanetMap {
 		Climate.Sampler sampler = random.sampler();
 		BiomeResolver biomes = (x, y, z, climate) -> generator.getBiomeSource().getNoiseBiome(x, y, z, sampler);
 		int sea = generator.getSeaLevel();
-		boolean hasCeiling = level.dimensionType().hasCeiling();
+		dev.cubism.space.PlanetRegistry.PlanetEntry planetEntry = dev.cubism.space.PlanetRegistry.byDimension(level.dimension(), false);
+		boolean gasGiant = planetEntry != null && planetEntry.gasGiant();
+		int refY = gasGiant ? sea : layout.surfaceY;
+		boolean hasCeiling = layout.nether || level.dimensionType().hasCeiling();
 		boolean ultraWarm = level.dimensionType().ultraWarm();
 		int ceilingY = layout.surfaceY + Math.max(0, layout.openHeight - 8);
 		int nodes = CELLS + 1;
@@ -151,10 +154,10 @@ public final class PlanetMap {
 						Holder<Biome> biomeHolder = biomes.getNoiseBiome(x >> 2, top >> 2, z >> 2, sampler);
 						int rgb = ceilingRoof
 							? bedrockColor(x, z)
-							: color(biomeHolder, x, z, top - sea, fluid, sea - floor, ultraWarm, hasCeiling);
-						boolean cold = !ceilingRoof && !ultraWarm && biomeHolder.value().getBaseTemperature() <= COLD;
+							: color(biomeHolder, x, z, top - sea, fluid, sea - floor, ultraWarm, hasCeiling, gasGiant);
+						boolean cold = !ceilingRoof && !ultraWarm && !gasGiant && biomeHolder.value().getBaseTemperature() <= COLD;
 						int off = rowOffset + j * BYTES_PER_NODE;
-						short h = ceilingRoof ? 0 : (short) (top - layout.surfaceY);
+						short h = ceilingRoof ? 0 : (short) (top - refY);
 						result[off] = (byte) (h >> 8);
 						result[off + 1] = (byte) h;
 						result[off + 2] = (byte) (rgb >> 16);
@@ -182,8 +185,15 @@ public final class PlanetMap {
 	}
 
 	/** The color of a node as 0xRRGGBB. */
-	private static int color(Holder<Biome> holder, int x, int z, int aboveSea, boolean fluid, int depth, boolean ultraWarm, boolean hasCeiling) {
+	private static int color(Holder<Biome> holder, int x, int z, int aboveSea, boolean fluid, int depth, boolean ultraWarm, boolean hasCeiling, boolean gasGiant) {
 		Biome biome = holder.value();
+		if (gasGiant) {
+			if (fluid) {
+				float band = 0.86F + 0.14F * Mth.sin((x + z) * 0.08F);
+				return scale(biome.getWaterColor() & 0xFFFFFF, band);
+			}
+			return aboveSea > 12 ? 0xD98A4E : 0xB85E2B;
+		}
 		if (fluid) {
 			if (ultraWarm) {
 				return scale(0xD85818, Mth.clamp(1.0F - depth / 48.0F, 0.55F, 1.0F));

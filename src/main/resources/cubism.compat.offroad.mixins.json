@@ -1,0 +1,15 @@
+{
+	"required": true,
+	"minVersion": "0.8",
+	"package": "dev.cubism.compat.offroad.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"plugin": "dev.cubism.compat.CompatMixinPlugin",
+	"mixins": [
+		"BoreheadBearingContraptionMixin",
+		"BoreheadBearingBlockEntityMixin",
+		"MultiMiningBlockBreakingDataMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

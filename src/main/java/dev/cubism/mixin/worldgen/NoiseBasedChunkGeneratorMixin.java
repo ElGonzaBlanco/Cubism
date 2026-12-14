@@ -161,7 +161,7 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 	@Inject(method = "<init>", at = @At("TAIL"))
 	private void cubism$roundedSea(CallbackInfo ci) {
 		Supplier<Aquifer.FluidPicker> vanilla = this.globalFluidPicker;
-		this.globalFluidPicker = Suppliers.memoize(() -> {
+		this.globalFluidPicker = () -> {
 			Aquifer.FluidPicker picker = vanilla.get();
 			NoiseBasedChunkGenerator generator = (NoiseBasedChunkGenerator) (Object) this;
 			SeamLayout layout = SeamLayout.of(generator);
@@ -170,7 +170,9 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 			}
 			int seaLevel = generator.generatorSettings().value().seaLevel();
 			BlockState fluid = generator.generatorSettings().value().defaultFluid();
-			return new dev.cubism.worldgen.SeamFluidPicker() {
+			boolean isDenseGas = fluid.is(dev.cubism.gas.GasFluids.DENSE_GAS_BLOCK.get());
+			boolean allowCoreLava = generator.generatorSettings().is(CubismMod.SEAM_SETTINGS) && !isDenseGas;
+			Aquifer.FluidPicker seamPicker = new dev.cubism.worldgen.SeamFluidPicker() {
 				@Override
 				public SeamLayout layout() {
 					return layout;
@@ -189,19 +191,21 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 				@Override
 				public Aquifer.FluidStatus computeFluid(int x, int y, int z) {
 					Aquifer.FluidStatus status = picker.computeFluid(x, y, z);
-					if (!status.fluidType.is(Blocks.LAVA)) {
+					if (isDenseGas || !status.fluidType.is(Blocks.LAVA)) {
 						return new Aquifer.FluidStatus(layout.seaLevelAt(x, z, seaLevel), fluid);
 					}
 					if (layout.nether) {
 						return status;
 					}
-					if (cubism$inLavaSea(layout, x, y, z)) {
+					if (allowCoreLava && cubism$inLavaSea(layout, x, y, z)) {
 						return new Aquifer.FluidStatus(layout.centerY + layout.innerBedrockRadius + CoreCavern.BEDROCK_TOP + LAVA_SEA_HEIGHT + 1, status.fluidType);
 					}
 					return new Aquifer.FluidStatus(layout.seaLevelAt(x, z, seaLevel), fluid);
 				}
 			};
-		});
+			this.globalFluidPicker = () -> seamPicker;
+			return seamPicker;
+		};
 	}
 
 	/**
@@ -292,13 +296,63 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 		if (layout == null) {
 			return future;
 		}
+		boolean denseGasCore = ((NoiseBasedChunkGenerator) (Object) this).generatorSettings().value().defaultFluid()
+			.is(dev.cubism.gas.GasFluids.DENSE_GAS_BLOCK.get());
 		return future.thenApply(chunk -> {
 			if (layout.flat() != null) {
 				fillFlat(chunk, layout, layout.flat());
 			}
+			if (denseGasCore) {
+				cubism$fillSphericBedrockCore(chunk, layout, 10.0);
+			}
 			clearOutsideWedge(chunk, layout);
 			return chunk;
 		});
+	}
+
+	@Unique
+	private static void cubism$fillSphericBedrockCore(ChunkAccess chunk, SeamLayout layout, double coreRadius) {
+		int minX = chunk.getPos().getMinBlockX();
+		int minZ = chunk.getPos().getMinBlockZ();
+		int rCeil = (int) Math.ceil(coreRadius);
+		if (minZ > rCeil || minZ + 15 < -rCeil) {
+			return;
+		}
+		int region = layout.regionAt(minX + 8, minZ + 8);
+		if (region < 0 || region == SeamLayout.SPACE) {
+			return;
+		}
+		int ox = layout.offsetX(region);
+		if (minX > ox + rCeil || minX + 15 < ox - rCeil) {
+			return;
+		}
+		double r2 = coreRadius * coreRadius;
+		BlockState bedrock = Blocks.BEDROCK.defaultBlockState();
+		int minY = Math.max(chunk.getMinBuildHeight(), layout.centerY - rCeil);
+		int maxY = Math.min(chunk.getMaxBuildHeight() - 1, layout.centerY + rCeil);
+		for (int x = 0; x < 16; x++) {
+			double dx = (minX + x) - ox;
+			double dx2 = dx * dx;
+			if (dx2 > r2) {
+				continue;
+			}
+			for (int z = 0; z < 16; z++) {
+				double dz = minZ + z;
+				double dxz2 = dx2 + dz * dz;
+				if (dxz2 > r2) {
+					continue;
+				}
+				for (int y = minY; y <= maxY; y++) {
+					double dy = y - layout.centerY;
+					if (dxz2 + dy * dy <= r2) {
+						LevelChunkSection section = chunk.getSection(chunk.getSectionIndex(y));
+						if (section.getBlockState(x, y & 15, z) != bedrock) {
+							section.setBlockState(x, y & 15, z, bedrock, false);
+						}
+					}
+				}
+			}
+		}
 	}
 
 	/** A flat cube skips the surface rules and the caves: {@link #fillFlat} sets every block. */

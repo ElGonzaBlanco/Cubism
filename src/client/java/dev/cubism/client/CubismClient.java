@@ -55,6 +55,107 @@ public class CubismClient {
 					return false;
 				}
 			});
+			event.register(
+				net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("cubism", "freezing_planet"),
+				new net.minecraft.client.renderer.DimensionSpecialEffects.OverworldEffects() {
+					@Override
+					public net.minecraft.world.phys.Vec3 getBrightnessDependentFogColor(net.minecraft.world.phys.Vec3 fogColor, float brightness) {
+						return fogColor.scale(0.55F + 0.45F * brightness);
+					}
+
+					@Override
+					public boolean isFoggyAt(int x, int y) {
+						return true;
+					}
+				}
+			);
+		});
+
+		modEventBus.addListener((net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent event) -> {
+			event.registerFluidType(new net.neoforged.neoforge.client.extensions.common.IClientFluidTypeExtensions() {
+				private static final net.minecraft.resources.ResourceLocation STILL = net.minecraft.resources.ResourceLocation.withDefaultNamespace("block/water_still");
+				private static final net.minecraft.resources.ResourceLocation FLOW = net.minecraft.resources.ResourceLocation.withDefaultNamespace("block/water_flow");
+
+				@Override
+				public net.minecraft.resources.ResourceLocation getStillTexture() {
+					return STILL;
+				}
+
+				@Override
+				public net.minecraft.resources.ResourceLocation getFlowingTexture() {
+					return FLOW;
+				}
+
+				@Override
+				public int getTintColor() {
+					return 0xD8E08A3C;
+				}
+
+				@Override
+				public org.joml.Vector3f modifyFogColor(
+					net.minecraft.client.Camera camera, float partialTick, ClientLevel level,
+					int renderDistance, float darkenWorldAmount, org.joml.Vector3f fluidFogColor
+				) {
+					return new org.joml.Vector3f(0.76F, 0.45F, 0.20F);
+				}
+
+				@Override
+				public void modifyFogRender(
+					net.minecraft.client.Camera camera, net.minecraft.client.renderer.FogRenderer.FogMode mode,
+					float renderDistance, float partialTick, float nearDistance, float farDistance,
+					com.mojang.blaze3d.shaders.FogShape shape
+				) {
+					com.mojang.blaze3d.systems.RenderSystem.setShaderFogShape(com.mojang.blaze3d.shaders.FogShape.SPHERE);
+					com.mojang.blaze3d.systems.RenderSystem.setShaderFogStart(2.0F);
+					com.mojang.blaze3d.systems.RenderSystem.setShaderFogEnd(16.0F);
+				}
+			}, dev.cubism.gas.GasFluids.DENSE_GAS_TYPE.get());
+
+			event.registerFluidType(new net.neoforged.neoforge.client.extensions.common.IClientFluidTypeExtensions() {
+				private static final net.minecraft.resources.ResourceLocation STILL = net.minecraft.resources.ResourceLocation.withDefaultNamespace("block/water_still");
+				private static final net.minecraft.resources.ResourceLocation FLOW = net.minecraft.resources.ResourceLocation.withDefaultNamespace("block/water_flow");
+
+				@Override
+				public net.minecraft.resources.ResourceLocation getStillTexture() {
+					return STILL;
+				}
+
+				@Override
+				public net.minecraft.resources.ResourceLocation getFlowingTexture() {
+					return FLOW;
+				}
+
+				@Override
+				public int getTintColor() {
+					return 0xE8F0A850;
+				}
+			}, dev.cubism.gas.GasFluids.CONDENSED_GAS_TYPE.get());
+		});
+		modEventBus.addListener((net.neoforged.fml.event.lifecycle.FMLClientSetupEvent event) -> {
+			event.enqueueWork(() -> {
+				net.minecraft.client.renderer.ItemBlockRenderTypes.setRenderLayer(
+					dev.cubism.gas.GasFluids.DENSE_GAS.get(), net.minecraft.client.renderer.RenderType.translucent()
+				);
+				net.minecraft.client.renderer.ItemBlockRenderTypes.setRenderLayer(
+					dev.cubism.gas.GasFluids.DENSE_GAS_FLOWING.get(), net.minecraft.client.renderer.RenderType.translucent()
+				);
+				net.minecraft.client.renderer.ItemBlockRenderTypes.setRenderLayer(
+					dev.cubism.gas.GasFluids.CONDENSED_GAS.get(), net.minecraft.client.renderer.RenderType.translucent()
+				);
+				net.minecraft.client.renderer.ItemBlockRenderTypes.setRenderLayer(
+					dev.cubism.gas.GasFluids.CONDENSED_GAS_FLOWING.get(), net.minecraft.client.renderer.RenderType.translucent()
+				);
+			});
+		});
+
+		modEventBus.addListener((net.neoforged.neoforge.client.event.EntityRenderersEvent.RegisterRenderers event) -> {
+			event.registerEntityRenderer(dev.cubism.gas.SkyMantaEntity.TYPE.get(), dev.cubism.client.gas.SkyMantaRenderer::new);
+		});
+		modEventBus.addListener((net.neoforged.neoforge.client.event.EntityRenderersEvent.RegisterLayerDefinitions event) -> {
+			event.registerLayerDefinition(
+				dev.cubism.client.gas.SkyMantaModel.LAYER_LOCATION,
+				dev.cubism.client.gas.SkyMantaModel::createBodyLayer
+			);
 		});
 
 		// Debug: writes a trace of the next seconds to logs/cubism-load-<time>.log, with the lines of DebugTrace.
@@ -107,7 +208,7 @@ public class CubismClient {
 				} else {
 					SeamLayout.registerClient(entry.dimension(), new SeamLayout(
 						entry.diameterChunks(), entry.deepslateDepth(), entry.coreDepth()
-					));
+					).setEdgeRounding(entry.edgeRounding()));
 				}
 			}
 			ClientLevel level = Minecraft.getInstance().level;

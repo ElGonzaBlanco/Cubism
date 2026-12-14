@@ -98,7 +98,7 @@ dependencies {
 	compileOnly "maven.modrinth:xaeros-world-map:SnQ4SoDe"
 	compileOnly "maven.modrinth:lithostitched:cZu4cHY3"
 	compileOnly "maven.modrinth:do-a-barrel-roll:Zj604q5O"
-	compileOnly "maven.modrinth:distanthorizons:NDESCE0g"
+	compileOnly "maven.modrinth:distanthorizons:BoqqUsRP"
 	compileOnly files("run/mods/sable-neoforge-1.21.1-2.0.6.jar")
 	compileOnly files(provider {
 		zipTree("run/mods/sable-neoforge-1.21.1-2.0.6.jar").matching {
@@ -107,6 +107,17 @@ dependencies {
 		}.files
 	})
 	compileOnly files("run/mods/corpse-neoforge-1.21.1-1.1.22.jar")
+	compileOnly files("run/mods/create-1.21.1-6.0.10.jar")
+	compileOnly files(provider {
+		zipTree("run/mods/create-1.21.1-6.0.10.jar").matching {
+			include 'META-INF/jarjar/*.jar'
+		}.files
+	})
+	compileOnly files(provider {
+		zipTree("run/mods/create-aeronautics-bundled-1.21.1-1.3.3.jar").matching {
+			include 'META-INF/jarjar/*.jar'
+		}.files
+	})
 }
 
 processResources {

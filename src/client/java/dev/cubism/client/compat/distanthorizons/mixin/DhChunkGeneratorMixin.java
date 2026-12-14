@@ -29,12 +29,23 @@ public abstract class DhChunkGeneratorMixin {
 		EDhApiWorldGenerationStep targetStep, ExecutorService worldGeneratorThreadPool,
 		Consumer<IChunkWrapper> resultConsumer, CallbackInfoReturnable<CompletableFuture<Void>> cir
 	) {
+		if (this.globalParams != null && this.globalParams.mcServerLevel != null) {
+			var planet = dev.cubism.space.PlanetRegistry.byDimension(this.globalParams.mcServerLevel.dimension(), false);
+			if (planet != null && planet.gasGiant()) {
+				cir.setReturnValue(CompletableFuture.completedFuture(null));
+				return;
+			}
+		}
 		SeamLayout layout = this.globalParams != null && this.globalParams.mcServerLevel != null
 			? SeamLayout.of(this.globalParams.mcServerLevel) : null;
 		if (layout == null) {
 			return;
 		}
-		int limit = layout.radius + layout.openHeight;
+		int maxMargin = Math.min(layout.openHeight, 128);
+		var gen = this.globalParams.mcServerLevel.getChunkSource().getGenerator();
+		int genTop = gen.getMinY() + gen.getGenDepth();
+		maxMargin = Math.min(maxMargin, Math.max(32, genTop - layout.surfaceY));
+		int limit = layout.radius + maxMargin;
 		int bMinZ = minZ << 4;
 		int bMaxZ = ((minZ + chunkDataSize) << 4) - 1;
 		if (bMaxZ < -limit || bMinZ > limit) {

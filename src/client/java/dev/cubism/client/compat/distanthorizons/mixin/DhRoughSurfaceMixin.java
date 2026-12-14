@@ -40,12 +40,18 @@ public abstract class DhRoughSurfaceMixin {
 		Consumer<IDhApiFullDataSource> dataSourceConsumer, CallbackInfo ci
 	) {
 		Object mcLevel = this.serverLevelWrapper != null ? this.serverLevelWrapper.getWrappedMcObject() : null;
-		if (mcLevel instanceof Level level && PlanetRegistry.isSpace(level)) {
+		if (mcLevel instanceof Level level && (PlanetRegistry.isSpace(level) || cubism$isGasGiant(level))) {
 			dataSourceConsumer.accept(dataSource);
 			ci.cancel();
 			return;
 		}
-		CUBISM$GEN_LAYOUT.set(cubism$layoutOf(this.serverLevelWrapper));
+		SeamLayout layout = cubism$layoutOf(this.serverLevelWrapper);
+		if (layout != null && dataSource instanceof FullDataSourceV2 full && cubism$sectionOutsideBounds(layout, full.getPos())) {
+			dataSourceConsumer.accept(dataSource);
+			ci.cancel();
+			return;
+		}
+		CUBISM$GEN_LAYOUT.set(layout);
 	}
 
 	@Inject(method = "generateSurface", at = @At("RETURN"))
@@ -80,7 +86,7 @@ public abstract class DhRoughSurfaceMixin {
 		CallbackInfo ci
 	) {
 		Object mcLevel = this.serverLevelWrapper != null ? this.serverLevelWrapper.getWrappedMcObject() : null;
-		if ((mcLevel instanceof Level level && PlanetRegistry.isSpace(level))
+		if ((mcLevel instanceof Level level && (PlanetRegistry.isSpace(level) || cubism$isGasGiant(level)))
 			|| (this.serverLevelWrapper != null && solidHeight <= this.serverLevelWrapper.getMinHeight())) {
 			dataPoints.clear();
 			ci.cancel();
@@ -101,6 +107,12 @@ public abstract class DhRoughSurfaceMixin {
 	}
 
 	@Unique
+	private static boolean cubism$isGasGiant(Level level) {
+		var planet = PlanetRegistry.byDimension(level.dimension(), level.isClientSide());
+		return planet != null && planet.gasGiant();
+	}
+
+	@Unique
 	private static SeamLayout cubism$layoutOf(ILevelWrapper levelWrapper) {
 		Object mcLevel = levelWrapper != null ? levelWrapper.getWrappedMcObject() : null;
 		return mcLevel instanceof Level level ? SeamLayout.of(level) : null;
@@ -113,5 +125,23 @@ public abstract class DhRoughSurfaceMixin {
 		return face < 0 || face >= SeamLayout.FACES.length
 			|| Math.abs(x - layout.offsetX(face)) > limit
 			|| Math.abs(z) > limit;
+	}
+
+	@Unique
+	private static boolean cubism$sectionOutsideBounds(SeamLayout layout, long pos) {
+		int sx = DhSectionPos.getMinCornerBlockX(pos);
+		int sz = DhSectionPos.getMinCornerBlockZ(pos);
+		int w = DhSectionPos.getBlockWidth(pos);
+		int limit = layout.radius + 32;
+		if (sz + w <= -limit || sz >= limit) {
+			return true;
+		}
+		for (int f = 0; f < SeamLayout.FACES.length; f++) {
+			int ox = layout.offsetX(f);
+			if (sx + w > ox - limit && sx < ox + limit) {
+				return false;
+			}
+		}
+		return true;
 	}
 }

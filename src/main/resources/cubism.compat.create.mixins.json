@@ -1,0 +1,13 @@
+{
+	"required": true,
+	"minVersion": "0.8",
+	"package": "dev.cubism.compat.create.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"plugin": "dev.cubism.compat.CompatMixinPlugin",
+	"mixins": [
+		"BlockBreakingKineticBlockEntityMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

@@ -1,0 +1,24 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "A": {
+      "item": "cubism:dense_ice_alloy"
+    },
+    "D": {
+      "item": "minecraft:diamond"
+    },
+    "I": {
+      "item": "minecraft:iron_block"
+    }
+  },
+  "pattern": [
+    "ADA",
+    "DID",
+    "ADA"
+  ],
+  "result": {
+    "count": 1,
+    "id": "cubism:planetary_cutting_wheel"
+  }
+}

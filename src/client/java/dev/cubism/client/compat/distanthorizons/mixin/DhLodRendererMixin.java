@@ -25,9 +25,18 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class DhLodRendererMixin {
 	@Inject(
 		method = "renderTerrain(Lcom/seibel/distanthorizons/core/render/RenderParam;Lcom/seibel/distanthorizons/core/wrapperInterfaces/minecraft/IProfilerWrapper;Z)V",
-		at = @At("HEAD")
+		at = @At("HEAD"),
+		cancellable = true
 	)
 	private void cubism$syncPrimaryBeforeRender(RenderParam param, IProfilerWrapper profiler, boolean deferred, CallbackInfo ci) {
+		var mcLevel = net.minecraft.client.Minecraft.getInstance().level;
+		if (mcLevel != null) {
+			var planet = dev.cubism.space.PlanetRegistry.byDimension(mcLevel.dimension(), true);
+			if (planet != null && planet.gasGiant()) {
+				ci.cancel();
+				return;
+			}
+		}
 		ClientLevelModule clientside = null;
 		if (param.dhClientLevel instanceof DhClientLevel dhLevel) {
 			clientside = dhLevel.clientside;

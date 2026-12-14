@@ -92,7 +92,7 @@ public record CubeSettings(
 
 	public enum Pregen implements StringRepresentable {
 		OFF("off", -1),
-		SPAWN_FACE("spawn_face", 6),
+		SPAWN_FACE("spawn_face", 64),
 		CUBE("whole_cube", 20);
 
 		public static final Codec<Pregen> CODEC = Codec.STRING.xmap(

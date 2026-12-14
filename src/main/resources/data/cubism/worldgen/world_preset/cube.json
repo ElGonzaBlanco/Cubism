@@ -13,7 +13,7 @@
           "diameter_chunks": 24,
           "edge_rounding": 2,
           "spawn_face": "up",
-          "pregen": "whole_cube",
+          "pregen": "spawn_face",
           "extra_item_sources": true
         }
       }
@@ -29,7 +29,7 @@
       }
     },
     "minecraft:the_nether": {
-      "type": "minecraft:the_nether",
+      "type": "cubism:cube_nether",
       "generator": {
         "type": "minecraft:noise",
         "biome_source": {
@@ -37,6 +37,92 @@
           "preset": "minecraft:nether"
         },
         "settings": "cubism:seam_nether"
+      }
+    },
+    "cubism:freezing_planet": {
+      "type": "cubism:freezing_planet",
+      "generator": {
+        "type": "minecraft:noise",
+        "biome_source": {
+          "type": "minecraft:multi_noise",
+          "biomes": [
+            {
+              "biome": "cubism:cryo_glacier",
+              "parameters": {
+                "continentalness": 0.0,
+                "depth": 0.0,
+                "erosion": 0.0,
+                "humidity": 0.0,
+                "offset": 0.0,
+                "temperature": -0.5,
+                "weirdness": 0.0
+              }
+            },
+            {
+              "biome": "cubism:cryo_peaks",
+              "parameters": {
+                "continentalness": 0.4,
+                "depth": 0.0,
+                "erosion": -0.5,
+                "humidity": 0.0,
+                "offset": 0.0,
+                "temperature": -0.9,
+                "weirdness": 0.0
+              }
+            }
+          ]
+        },
+        "settings": "cubism:seam_freezing",
+        "cubism": {
+          "diameter_chunks": 16,
+          "edge_rounding": 2,
+          "spawn_face": "up",
+          "pregen": "off",
+          "extra_item_sources": false
+        }
+      }
+    },
+    "cubism:gas_giant": {
+      "type": "cubism:gas_giant",
+      "generator": {
+        "type": "minecraft:noise",
+        "biome_source": {
+          "type": "minecraft:multi_noise",
+          "biomes": [
+            {
+              "biome": "cubism:gas_giant_clouds",
+              "parameters": {
+                "continentalness": 0.0,
+                "depth": 0.0,
+                "erosion": 0.0,
+                "humidity": 0.0,
+                "offset": 0.0,
+                "temperature": 0.2,
+                "weirdness": 0.0
+              }
+            },
+            {
+              "biome": "cubism:gas_giant_storms",
+              "parameters": {
+                "continentalness": 0.0,
+                "depth": 0.0,
+                "erosion": -0.35,
+                "humidity": 0.0,
+                "offset": 0.0,
+                "temperature": 0.75,
+                "weirdness": 0.0
+              }
+            }
+          ]
+        },
+        "settings": "cubism:seam_gas_giant",
+        "cubism": {
+          "diameter_chunks": 7,
+          "edge_rounding": 5,
+          "spawn_face": "up",
+          "pregen": "off",
+          "extra_item_sources": false
+        }
       }
     },
     "cubism:space": {

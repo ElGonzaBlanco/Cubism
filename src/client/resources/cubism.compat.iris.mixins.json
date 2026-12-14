@@ -9,6 +9,7 @@
 		"IrisCrossingPositionMixin",
 		"IrisDhShaderMixin",
 		"IrisExtendedShaderMixin",
+		"IrisIdMapMixin",
 		"IrisIncludeGraphMixin",
 		"IrisShadowMatricesMixin",
 		"IrisShaderPackMixin",

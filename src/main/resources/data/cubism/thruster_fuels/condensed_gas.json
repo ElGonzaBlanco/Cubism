@@ -1,0 +1,8 @@
+{
+  "fluid": "cubism:condensed_gas",
+  "thrust_multiplier": 1.35,
+  "consumption_multiplier": 0.75,
+  "particle": "plasma",
+  "override_color": 14715452,
+  "use_fluid_color": false
+}

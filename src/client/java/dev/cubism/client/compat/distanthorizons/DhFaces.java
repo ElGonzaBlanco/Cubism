@@ -44,6 +44,7 @@ public final class DhFaces {
 	private static IDhClientLevel ownerLevel;
 	private static ClientRenderState spaceState;
 	private static final java.util.concurrent.atomic.AtomicInteger GEN_FACE = new java.util.concurrent.atomic.AtomicInteger();
+	private static final java.util.concurrent.atomic.AtomicInteger GEN_POLLS = new java.util.concurrent.atomic.AtomicInteger();
 	private static int tickCount;
 	private static int activeRenderFace = -1;
 	private static boolean secondaryRender;
@@ -251,15 +252,19 @@ public final class DhFaces {
 		}
 		Vec3 cam = refPos(true);
 		int primary = layout.regionOfX(Mth.floor(cam.x));
-		int start = GEN_FACE.get();
+		// Rotate target face every 32 polls so DH's task queue doesn't thrash between faces every call.
+		int start = (GEN_POLLS.getAndIncrement() & 31) == 0 ? GEN_FACE.getAndIncrement() : GEN_FACE.get();
 		boolean includeHidden = (start & 7) == 0;
 		for (int attempt = 0; attempt < FACES; attempt++) {
-			int f = Math.floorMod(GEN_FACE.getAndIncrement(), FACES);
+			int f = Math.floorMod(start + attempt, FACES);
 			int[] m = layout.motion(f, primary);
 			boolean visible = f == primary || primary < 0 || primary >= FACES
 				|| ((m[4] != -1 || SeamClient.seesOpposite(layout, cam, ClientRenderState.getViewDiameterInBlocks() * 0.5))
 					&& !SeamClient.faceHidden(layout, cam, f));
 			if (visible || includeHidden) {
+				if (attempt > 0) {
+					GEN_FACE.set(f);
+				}
 				Vector3d p = foldedCamera(m, cam);
 				return new DhBlockPos2D(Mth.floor(p.x), Mth.floor(p.z));
 			}

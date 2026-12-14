@@ -1,0 +1,13 @@
+{
+  "dimension": "cubism:gas_giant",
+  "center": [0.0, 350.0, -3400.0],
+  "atmosphere_color": "#E08A3C",
+  "atmosphere_strength": 0.85,
+  "has_clouds": true,
+  "gravity_multiplier": 0.35,
+  "air_density_multiplier": 2.5,
+  "hazard": "none",
+  "visible_from_space": true,
+  "nether_style": false,
+  "gas_giant": true
+}

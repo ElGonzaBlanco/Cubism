@@ -116,6 +116,8 @@ public final class CubeShaderPatch {
 		    uniform int cubism_active;
 		    uniform int cubism_interplanetary;
 		    uniform int cubism_dhActive;
+		    uniform float cubism_coldFog;
+		    uniform float cubism_gasGiant;
 		    uniform float cubism_dhLimit;
 		    uniform vec3 cubism_sunPosition;
 		    uniform vec3 cubism_upPosition;
@@ -568,7 +570,17 @@ public final class CubeShaderPatch {
 		}
 		if (name.endsWith("/lib/atmospherics/sky.glsl")) {
 			// Above the air the sky is black. The fog toward the sky and the sky in reflections take this color too.
-			source = source.replace("        return finalSky;\n", "        finalSky *= 1.0 - cubismSpace();\n        return finalSky;\n");
+			source = source.replace("        return finalSky;\n",
+				"""
+				        #ifdef CUBISM
+				            if (cubism_gasGiant > 0.5) {
+				                float cubismSkyLuma = max(dot(finalSky, vec3(0.299, 0.587, 0.114)), 0.25);
+				                finalSky = mix(finalSky, vec3(0.76, 0.42, 0.16) * cubismSkyLuma * 1.35, 0.78);
+				            }
+				        #endif
+				        finalSky *= 1.0 - cubismSpace();
+				        return finalSky;
+				""");
 		}
 		if (name.endsWith("/lib/atmospherics/nightNebula.glsl")) {
 			source = source.replace("float nebulaFactor = pow2(max0(VdotU) * min1(nightFactor * 2.0))",
@@ -621,7 +633,16 @@ public final class CubeShaderPatch {
 			// The faces of the blocks for the reflections are stored by their normal in the frame of the camera face. The
 			// normal matrix of Iris lacks the fold of a folded face, which the matrix of the draw has.
 			source = source.replace("vec3 normal = mat3(shadowModelViewInverse) * gl_NormalMatrix * gl_Normal;\n                UpdateSceneVoxelMap",
-				VOXEL_FALLBACK + "vec3 normal = cubismTurn(mat3(shadowModelViewInverse) * mat3(gl_ModelViewMatrix) * gl_Normal);\n                UpdateSceneVoxelMap");
+				VOXEL_FALLBACK + "vec3 normal = cubismTurn(mat3(shadowModelViewInverse) * mat3(gl_ModelViewMatrix) * gl_Normal);\n                UpdateSceneVoxelMap")
+				.replace(
+					"                if (mat == 32000) { // Water\n",
+					"""
+					                if (mat == 32000) { // Water
+					                    #ifdef CUBISM
+					                        if (cubism_gasGiant > 0.5) discard;
+					                    #endif
+					"""
+				);
 		}
 		if (name.endsWith("/lib/colors/lightAndAmbientColors.glsl")) {
 			// The light of the sky on the ground. Seen from a face at night, the ground of a face in day would get the dark
@@ -674,7 +695,63 @@ public final class CubeShaderPatch {
 			// From orbit the planet is seen through little air, and the far ground ends at the edge of the planet, not in
 			// the sky. Without this the haze and the fog at the end of the view cover the whole planet.
 			source = source.replace("        fog *= altitudeFactor;\n", "        fog *= altitudeFactor * (1.0 - cubismSpace());\n")
-				.replace("        #ifdef IRIS_FEATURE_FADE_VARIABLE\n", "        fog *= 1.0 - cubismSpace();\n\n        #ifdef IRIS_FEATURE_FADE_VARIABLE\n");
+				.replace("        #ifdef IRIS_FEATURE_FADE_VARIABLE\n", "        fog *= 1.0 - cubismSpace();\n\n        #ifdef IRIS_FEATURE_FADE_VARIABLE\n")
+				.replace(
+					"    if (isEyeInWater == 1) DoWaterFog(color, lViewPos);\n",
+					"""
+					    #ifdef CUBISM
+					        float cubismPlanetFog = max(cubism_coldFog, cubism_gasGiant);
+					        if (cubismPlanetFog > 0.5 && isEyeInWater == 0) {
+					            float cubismFogStrength = cubism_gasGiant > 0.5 ? 0.0085 : 0.011;
+					            float cubismFogCap = cubism_gasGiant > 0.5 ? 0.68 : 0.85;
+					            float cubismFogFade = cubism_gasGiant > 0.5 ? (1.0 - smoothstep(0.0, 0.65, cubism_orbit)) : (1.0 - cubismSpace());
+					            float cubismColdDist = clamp(1.0 - exp(-lViewPos * cubismFogStrength), 0.0, cubismFogCap) * cubismPlanetFog * cubismFogFade;
+					            vec3 cubismFogRgb = cubism_gasGiant > 0.5
+					                ? mix(fogColor * 1.15, vec3(0.72, 0.36, 0.12), 0.60)
+					                : fogColor * 1.15;
+					            color.rgb = mix(color.rgb, cubismFogRgb, cubismColdDist);
+					        }
+					    #endif
+
+					    if (isEyeInWater == 1) DoWaterFog(color, lViewPos);
+					    #ifdef CUBISM
+					        if (cubism_gasGiant > 0.5 && isEyeInWater == 1) {
+					            float cubismGasFog = clamp(1.0 - exp(-lViewPos * 0.085), 0.0, 0.92);
+					            color.rgb = mix(color.rgb, vec3(0.46, 0.25, 0.11), cubismGasFog);
+					        }
+					    #endif
+					"""
+				);
+		}
+		if (name.endsWith("/program/composite1.glsl")) {
+			source = source
+				.replace(
+					"#ifdef NETHER_STORM\n    #include \"/lib/atmospherics/netherStorm.glsl\"\n#endif",
+					"#if defined NETHER_STORM || defined CUBISM\n    #include \"/lib/atmospherics/netherStorm.glsl\"\n#endif"
+				)
+				.replace(
+					"#if defined LIGHTSHAFTS_ACTIVE || defined COLORED_LIGHT_FOG || defined NETHER_STORM",
+					"#if defined LIGHTSHAFTS_ACTIVE || defined COLORED_LIGHT_FOG || defined NETHER_STORM || defined CUBISM"
+				)
+				.replace(
+					"#if defined NETHER_STORM || defined COLORED_LIGHT_FOG",
+					"#if defined NETHER_STORM || defined COLORED_LIGHT_FOG || defined CUBISM"
+				)
+				.replace(
+					"    #ifdef NETHER_STORM\n        color = mix(color, volumetricEffect.rgb, volumetricEffect.a);\n    #endif",
+					"""
+					    #ifdef NETHER_STORM
+					        color = mix(color, volumetricEffect.rgb, volumetricEffect.a);
+					    #endif
+					    #if defined CUBISM && !defined NETHER_STORM
+					        float cubismStorm = max(cubism_coldFog, cubism_gasGiant);
+					        if (cubismStorm > 0.5) {
+					            vec4 cubismColdStorm = GetNetherStorm(color, translucentMult, nPlayerPos, playerPos, lViewPos, lViewPos1, dither, entityLinearDepthM);
+					            color = mix(color, cubismColdStorm.rgb, clamp(cubismColdStorm.a * 1.35, 0.0, 1.0) * cubismStorm * (1.0 - cubismSpace()));
+					        }
+					    #endif
+					"""
+				);
 		}
 		if (name.endsWith(NETHER_STORM)) {
 			return patchNetherStorm(source);
@@ -860,11 +937,46 @@ public final class CubeShaderPatch {
 			source = source.replace("\nin vec3 playerPos;\n", "\nin vec3 playerPos;\nflat in vec3 cwFaceUp;\n")
 				.replace("\nout vec3 playerPos;\n", "\nout vec3 playerPos;\nflat out vec3 cwFaceUp;\n")
 				.replace("    normal = normalize(mat3(gl_ModelViewMatrix) * gl_Normal);\n",
-					"    normal = normalize(mat3(gl_ModelViewMatrix) * gl_Normal);\n    cwFaceUp = normalize(mat3(gl_ModelViewMatrix) * vec3(0.0, 1.0, 0.0));\n");
+					"    normal = normalize(mat3(gl_ModelViewMatrix) * gl_Normal);\n    cwFaceUp = normalize(mat3(gl_ModelViewMatrix) * vec3(0.0, 1.0, 0.0));\n")
+				.replace(
+					"        if (pow2(cloudLinearDepth + OSIEBCA * dither) * renderDistance < min(lViewPos, renderDistance)) discard;\n",
+					"        if (cubism_gasGiant < 0.5 && pow2(cloudLinearDepth + OSIEBCA * dither) * renderDistance < min(lViewPos, renderDistance)) discard;\n"
+				)
+				.replace("    gl_FragData[0] = color;\n",
+					"""
+					    #ifdef CUBISM
+					        if (cubism_gasGiant > 0.5 && isEyeInWater != 1) {
+					            color.a = 1.0;
+					        }
+					    #endif
+					    gl_FragData[0] = color;
+					""");
 		}
 		if (name.endsWith("/lib/materials/specificMaterials/translucents/water.glsl")) {
 			// The height of the world of a folded face is not the one of the camera face, so its fraction says nothing.
-			source = source.replace("foam *= clamp((fract(worldPos.y) - 0.7) * 10.0, 0.0, 1.0);", "if (cubism_active == 0) foam *= clamp((fract(worldPos.y) - 0.7) * 10.0, 0.0, 1.0);");
+			source = source.replace("// ============================== End of Step 1 ============================== //",
+				"""
+				// ============================== End of Step 1 ============================== //
+				#ifdef CUBISM
+				    if (cubism_gasGiant > 0.5) {
+				        color.rgb = mix(color.rgb, vec3(0.68, 0.36, 0.14), 0.72);
+				        #ifdef GBUFFERS_WATER
+				            translucentMult.rgb = mix(translucentMult.rgb, vec3(0.82, 0.52, 0.28), 0.72);
+				        #endif
+				    }
+				#endif
+				""");
+			source = source.replace("// ============================== End of Step 4 ============================== //",
+				"""
+				#ifdef CUBISM
+				    if (cubism_gasGiant > 0.5 && isEyeInWater != 1) {
+				        color.a = max(color.a, 0.96);
+				    }
+				#endif
+				// ============================== End of Step 4 ============================== //
+				""");
+			source = source.replace("foam *= clamp((fract(worldPos.y) - 0.7) * 10.0, 0.0, 1.0);",
+				"if (cubism_active == 0) foam *= clamp((fract(worldPos.y) - 0.7) * 10.0, 0.0, 1.0);");
 			source = source.replace("                if (NdotU > 0.99) {", "                if (dot(normal, cwFaceUp) > 0.99) {")
 				.replace("""
                     vec3 matrixM = vec3(
@@ -1061,13 +1173,15 @@ public final class CubeShaderPatch {
 		// every cloud seen from orbit, takes the light of the sun at its own place, as the planet mesh does.
 		vec3 cubismCloudColor(vec3 colorSample, vec3 tracePos, float cloudShading) {
 		    if (cubism_active == 0) return colorSample;
+		    vec3 gasTint = cubism_gasGiant > 0.5 ? vec3(1.12, 0.66, 0.30) : vec3(1.0);
+		    vec3 tinted = colorSample * gasTint;
 		    vec3 sunCube = normalize(mat3(cubism_cubeFromView) * cubism_sunPosition);
 		    vec3 upCube = normalize(mat3(cubism_cubeFromView) * cubism_upPosition);
 		    float sunHere = dot(cubismNormal(tracePos), sunCube);
 		    float local = max(cubismSpace(), smoothstep(0.05, 0.3, abs(sunHere - dot(upCube, sunCube))));
-		    if (local <= 0.0) return colorSample;
-		    vec3 lit = (0.35 + 0.65 * cloudShading) * mix(vec3(0.03, 0.035, 0.05), vec3(1.1, 1.05, 1.0), smoothstep(-0.15, 0.35, sunHere));
-		    return mix(colorSample, lit, local);
+		    if (local <= 0.0) return tinted;
+		    vec3 lit = (0.35 + 0.65 * cloudShading) * mix(vec3(0.03, 0.035, 0.05), vec3(1.1, 1.05, 1.0), smoothstep(-0.15, 0.35, sunHere)) * gasTint;
+		    return mix(tinted, lit, local);
 		}
 		#endif
 		""";
@@ -1203,6 +1317,17 @@ public final class CubeShaderPatch {
 			""");
 		source = source.replace("vec3 tracePos = cameraPosition;", "vec3 tracePos = cubismOrigin;")
 			.replace("vec3 tracedPlayerPos = tracePos - cameraPosition;", "vec3 tracedPlayerPos = tracePos - cubismOrigin;")
+			.replace("    netherStorm.rgb *= netherColor * 3.0 * (1.0 - maxBlindnessDarkness);\n",
+				"""
+				    #ifdef NETHER
+				        netherStorm.rgb *= netherColor * 3.0 * (1.0 - maxBlindnessDarkness);
+				    #else
+				        vec3 cubismStormTint = cubism_gasGiant > 0.5
+				            ? mix(fogColor * 1.5, vec3(0.84, 0.44, 0.15), 0.60)
+				            : fogColor * 1.45;
+				        netherStorm.rgb *= cubismStormTint * (1.0 - maxBlindnessDarkness);
+				    #endif
+				""")
 			.replace("    return netherStorm;\n",
 				"""
 				    #ifdef CUBISM
@@ -1284,6 +1409,18 @@ public final class CubeShaderPatch {
 		uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "cubism_active", () -> CubeSky.active() && CubeSky.celestial() != null ? 1 : 0);
 		uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "cubism_interplanetary", () -> CubeSky.interplanetary() ? 1 : 0);
 		uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "cubism_dhActive", () -> SeamClient.layout != null && !CubeSky.interplanetary() ? 1 : 0);
+		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cubism_coldFog", () -> {
+			Minecraft mc = Minecraft.getInstance();
+			return mc.level != null && dev.cubism.suits.EnvironmentHazardHandler.isCold(mc.level) && !CubeSky.interplanetary() ? 1.0F : 0.0F;
+		});
+		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cubism_gasGiant", () -> {
+			Minecraft mc = Minecraft.getInstance();
+			if (mc.level == null || CubeSky.interplanetary()) {
+				return 0.0F;
+			}
+			var planet = dev.cubism.space.PlanetRegistry.byDimension(mc.level.dimension(), true);
+			return planet != null && planet.gasGiant() ? 1.0F : 0.0F;
+		});
 		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cubism_dhLimit", () -> SeamClient.layout != null ? (float) (SeamClient.layout.radius + SeamClient.layout.openHeight) : 0.0F);
 		uniforms.uniform3f(UniformUpdateFrequency.PER_FRAME, "cubism_sunPosition", () -> {
 			Matrix3f celestial = CubeSky.celestial();

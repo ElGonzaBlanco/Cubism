@@ -1,0 +1,6 @@
+{
+  "type": "neoforge:add_features",
+  "biomes": "#minecraft:is_nether",
+  "features": "cubism:ore_sub_crust",
+  "step": "underground_ores"
+}

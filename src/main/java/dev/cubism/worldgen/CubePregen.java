@@ -62,7 +62,7 @@ public final class CubePregen {
 	}
 
 	/** Chunks past each edge of the spawn face that {@link CubeSettings.Pregen#SPAWN_FACE} also generates. */
-	public static final int SPAWN_FACE_MARGIN = 4;
+	public static final int SPAWN_FACE_MARGIN = 8;
 
 	/** Starts recording the chunk status of a new seam level for the loading screen. */
 	public static Progress track(ServerLevel level, SeamLayout layout, CubeSettings settings) {

@@ -1,0 +1,13 @@
+{
+  "dimension": "cubism:freezing_planet",
+  "center": [-2600.0, 200.0, 1800.0],
+  "atmosphere_color": "#5CE1E6",
+  "atmosphere_strength": 0.65,
+  "has_clouds": true,
+  "gravity_multiplier": 1.0,
+  "air_density_multiplier": 1.0,
+  "hazard": "cold",
+  "visible_from_space": true,
+  "nether_style": false,
+  "gas_giant": false
+}

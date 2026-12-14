@@ -96,13 +96,23 @@ public final class CubeClouds {
 		RenderSystem.setShaderFogEnd(fadeEnd);
 
 		Matrix4f baseModelView = poseStack.last().pose();
+		dev.cubism.space.PlanetRegistry.PlanetEntry planetEntry = dev.cubism.space.PlanetRegistry.byDimension(level.dimension(), true);
+		float tintR = 1.0F;
+		float tintG = 1.0F;
+		float tintB = 1.0F;
+		if (planetEntry != null && planetEntry.gasGiant()) {
+			int atmo = planetEntry.atmosphereColor();
+			tintR = ((atmo >> 16) & 0xFF) / 255.0F;
+			tintG = ((atmo >> 8) & 0xFF) / 255.0F;
+			tintB = (atmo & 0xFF) / 255.0F;
+		}
 		for (int face = 0; face < BUFFERS.length; face++) {
 			int[] toCamera = layout.motion(face, cameraFace);
 			if (toCamera[4] == -1 && cameraFace != SeamLayout.SPACE) {
 				continue;
 			}
 			Vec3 faceColor = FaceLightmaps.cloudColor(level, layout, face, cloudColor, partialTicks);
-			RenderSystem.setShaderColor((float) faceColor.x, (float) faceColor.y, (float) faceColor.z, 0.8F);
+			RenderSystem.setShaderColor((float) faceColor.x * tintR, (float) faceColor.y * tintG, (float) faceColor.z * tintB, 0.8F);
 			Vec3 camera = SeamInteraction.move(layout.motion(cameraFace, face), cameraPos);
 			double localX = camera.x - layout.offsetX(face);
 			double localZ = camera.z;

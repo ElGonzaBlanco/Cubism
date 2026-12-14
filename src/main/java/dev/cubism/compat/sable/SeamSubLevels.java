@@ -1029,4 +1029,12 @@ public final class SeamSubLevels {
 		double len = pull.length();
 		return len < 1.0E-12 ? null : pull.scale(fade / len);
 	}
+
+	/** Linear speed (blocks/sec) of the Sable sub-level containing {@code pos}, or 0 if not on a sub-level. */
+	public static double getContainingSubLevelSpeed(net.minecraft.world.level.Level level, BlockPos pos) {
+		if (dev.ryanhcode.sable.Sable.HELPER.getContaining(level, pos) instanceof ServerSubLevel sub) {
+			return sub.latestLinearVelocity.length();
+		}
+		return 0.0;
+	}
 }

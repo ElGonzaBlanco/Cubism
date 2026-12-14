@@ -87,6 +87,8 @@ public final class SeamLayout {
 	/** Distance between region centers. A wedge is 2(R + open height) + 1 blocks wide at the top, and region edges are chunk-aligned. */
 	public final int spacing;
 	private int overworldRadius;
+	/** Per-planet edge rounding override in blocks, or {@code -1} to use {@link CubePlanetMath#edgeRounding()}. */
+	private int ownEdgeRounding = -1;
 	/** The land setting of the cube, see {@link dev.cubism.worldgen.CubeSettings#land}. The Nether has no sea, so it keeps 0. */
 	private int land;
 	/** The blocks of a flat cube, or null for the terrain of the noise. */
@@ -109,10 +111,17 @@ public final class SeamLayout {
 	public static SeamLayout of(dev.cubism.worldgen.CubeSettings settings) {
 		int[] depths = settings.layerDepths();
 		SeamLayout layout = new SeamLayout(settings.diameterChunks(), depths[0], depths[1]);
+		layout.setEdgeRounding(settings.edgeRounding());
 		// A flat cube has no sea, so the land setting would only move the ocean biomes.
 		layout.land = settings.flat().isPresent() ? 0 : settings.land();
 		layout.flat = settings.flat().orElse(null);
 		return layout;
+	}
+
+	public SeamLayout setEdgeRounding(int rounding) {
+		int max = Math.max(CubePlanetMath.MIN_EDGE_ROUNDING, Math.min(CubePlanetMath.MAX_EDGE_ROUNDING, this.radius - 1));
+		this.ownEdgeRounding = Math.clamp(rounding, CubePlanetMath.MIN_EDGE_ROUNDING, max);
+		return this;
 	}
 
 	private SeamLayout(int radius, int surfaceY, int openHeight, int innerBedrockRadius, int deepslateDepth, boolean nether) {
@@ -784,7 +793,13 @@ public final class SeamLayout {
 	 * storage Y 0. A rounded Nether needs storage below its floor, as the overworld has under its surface.
 	 */
 	public int edgeRounding() {
-		return this.nether ? CubePlanetMath.MIN_EDGE_ROUNDING : CubePlanetMath.edgeRounding();
+		if (this.nether) {
+			return CubePlanetMath.MIN_EDGE_ROUNDING;
+		}
+		if (this.ownEdgeRounding >= 0) {
+			return this.ownEdgeRounding;
+		}
+		return CubePlanetMath.edgeRounding();
 	}
 
 	/** True when the storage position maps to a cube position below the rounded cube surface. */
@@ -803,6 +818,9 @@ public final class SeamLayout {
 		double ex = Math.max(Math.abs(sx - this.offsetX(this.faceIndexAt(sx))) - core, 0.0);
 		double ez = Math.max(Math.abs(sz) - core, 0.0);
 		double contour = rounding + seaLevel - this.surfaceY;
+		if (contour <= 0.0) {
+			return DimensionType.MIN_Y * 2;
+		}
 		double rise = contour * contour - ex * ex - ez * ez;
 		return rise < 0.0 ? DimensionType.MIN_Y * 2 : (int) Math.ceil(this.centerY + core + Math.sqrt(rise));
 	}

@@ -1,0 +1,27 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "B": {
+      "item": "minecraft:iron_bars"
+    },
+    "C": {
+      "item": "minecraft:copper_ingot"
+    },
+    "S": {
+      "item": "cubism:sub_crust_ingot"
+    },
+    "T": {
+      "item": "minecraft:bucket"
+    }
+  },
+  "pattern": [
+    "SBS",
+    "CTC",
+    "SSS"
+  ],
+  "result": {
+    "count": 1,
+    "id": "cubism:gas_harvester"
+  }
+}

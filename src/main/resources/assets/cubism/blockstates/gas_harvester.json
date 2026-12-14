@@ -1,0 +1,27 @@
+{
+  "variants": {
+    "facing=down": {
+      "model": "cubism:block/gas_harvester",
+      "x": 90
+    },
+    "facing=east": {
+      "model": "cubism:block/gas_harvester",
+      "y": 90
+    },
+    "facing=north": {
+      "model": "cubism:block/gas_harvester"
+    },
+    "facing=south": {
+      "model": "cubism:block/gas_harvester",
+      "y": 180
+    },
+    "facing=up": {
+      "model": "cubism:block/gas_harvester",
+      "x": 270
+    },
+    "facing=west": {
+      "model": "cubism:block/gas_harvester",
+      "y": 270
+    }
+  }
+}

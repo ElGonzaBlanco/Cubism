@@ -1,0 +1,43 @@
+{
+  "type": "cubism:freezing_planet",
+  "generator": {
+    "type": "minecraft:noise",
+    "biome_source": {
+      "type": "minecraft:multi_noise",
+      "biomes": [
+        {
+          "biome": "cubism:cryo_glacier",
+          "parameters": {
+            "continentalness": 0.0,
+            "depth": 0.0,
+            "erosion": 0.0,
+            "humidity": 0.0,
+            "offset": 0.0,
+            "temperature": -0.5,
+            "weirdness": 0.0
+          }
+        },
+        {
+          "biome": "cubism:cryo_peaks",
+          "parameters": {
+            "continentalness": 0.4,
+            "depth": 0.0,
+            "erosion": -0.5,
+            "humidity": 0.0,
+            "offset": 0.0,
+            "temperature": -0.9,
+            "weirdness": 0.0
+          }
+        }
+      ]
+    },
+    "settings": "cubism:seam_freezing",
+    "cubism": {
+      "diameter_chunks": 16,
+      "edge_rounding": 2,
+      "spawn_face": "up",
+      "pregen": "off",
+      "extra_item_sources": false
+    }
+  }
+}

@@ -1,6 +1,8 @@
 {
   "replace": false,
   "values": [
-    "cubism:space_ore"
+    "cubism:space_ore",
+    "cubism:dense_ice_ore",
+    "cubism:sub_crust_ore"
   ]
 }

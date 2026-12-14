@@ -1,0 +1,43 @@
+{
+  "type": "cubism:gas_giant",
+  "generator": {
+    "type": "minecraft:noise",
+    "biome_source": {
+      "type": "minecraft:multi_noise",
+      "biomes": [
+        {
+          "biome": "cubism:gas_giant_clouds",
+          "parameters": {
+            "continentalness": 0.0,
+            "depth": 0.0,
+            "erosion": 0.0,
+            "humidity": 0.0,
+            "offset": 0.0,
+            "temperature": 0.2,
+            "weirdness": 0.0
+          }
+        },
+        {
+          "biome": "cubism:gas_giant_storms",
+          "parameters": {
+            "continentalness": 0.0,
+            "depth": 0.0,
+            "erosion": -0.35,
+            "humidity": 0.0,
+            "offset": 0.0,
+            "temperature": 0.75,
+            "weirdness": 0.0
+          }
+        }
+      ]
+    },
+    "settings": "cubism:seam_gas_giant",
+    "cubism": {
+      "diameter_chunks": 7,
+      "edge_rounding": 5,
+      "spawn_face": "up",
+      "pregen": "off",
+      "extra_item_sources": false
+    }
+  }
+}

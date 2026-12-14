@@ -121,6 +121,23 @@ public final class SpaceSuits {
 		}
 
 		@Override
+		public net.minecraft.world.item.component.ItemAttributeModifiers getDefaultAttributeModifiers() {
+			net.minecraft.world.item.component.ItemAttributeModifiers base = super.getDefaultAttributeModifiers();
+			if (!this.coldTier) {
+				return base;
+			}
+			return base.withModifierAdded(
+				net.minecraft.world.entity.ai.attributes.Attributes.SUBMERGED_MINING_SPEED,
+				new net.minecraft.world.entity.ai.attributes.AttributeModifier(
+					id("cold_suit_submerged_mining_" + this.getType().getName()),
+					0.2,
+					net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_VALUE
+				),
+				net.minecraft.world.entity.EquipmentSlotGroup.bySlot(this.getEquipmentSlot())
+			);
+		}
+
+		@Override
 		public void appendHoverText(ItemStack stack, TooltipContext context, List<Component> tooltipComponents, TooltipFlag tooltipFlag) {
 			if (this.coldTier) {
 				tooltipComponents.add(

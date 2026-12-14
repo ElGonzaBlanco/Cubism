@@ -193,9 +193,9 @@ final class CubeSettingsScreen extends Screen {
 		return Component.translatable("cubism.customize.size.custom", diameter);
 	}
 
-	/** A whole small cube generates in moments. On a larger cube, the spawn face alone shows the planet sooner. */
+	/** Spawn face pre-generation keeps world creation fast while covering the starting area and edges. */
 	private static CubeSettings.Pregen defaultPregen(int diameter) {
-		return diameter <= SIZES[1] ? CubeSettings.Pregen.CUBE : CubeSettings.Pregen.SPAWN_FACE;
+		return CubeSettings.Pregen.SPAWN_FACE;
 	}
 
 	private static Component climateText(String key, int shift) {
