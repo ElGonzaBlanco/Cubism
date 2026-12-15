@@ -46,7 +46,9 @@ public final class CubeSky {
 	private static @Nullable ShaderInstance airShader;
 	private static @Nullable ShaderInstance atmosphereShader;
 	private static @Nullable ShaderInstance planetCloudsShader;
+	private static @Nullable ShaderInstance sunShader;
 	private static @Nullable VertexBuffer box;
+	private static @Nullable VertexBuffer sunCube;
 	private static @Nullable DynamicTexture table;
 	private static boolean active;
 	private static boolean interplanetary;
@@ -81,6 +83,7 @@ public final class CubeSky {
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "air"), DefaultVertexFormat.POSITION), shader -> airShader = shader);
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "atmosphere"), DefaultVertexFormat.POSITION), shader -> atmosphereShader = shader);
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "planet_clouds"), DefaultVertexFormat.POSITION), shader -> planetCloudsShader = shader);
+				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "sun"), DefaultVertexFormat.POSITION), shader -> sunShader = shader);
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "planet"), DefaultVertexFormat.POSITION_COLOR), shader -> PlanetView.shader = shader);
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "clouds"), DefaultVertexFormat.POSITION_COLOR), shader -> CubeClouds.shader = shader);
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "asteroid_ring"), DefaultVertexFormat.POSITION), shader -> AsteroidRingView.ringShader = shader);
@@ -593,16 +596,20 @@ public final class CubeSky {
 				));
 				float coreSize = planetLayout.radius - planetLayout.edgeRounding();
 				float edgeSize = planetLayout.edgeRounding();
+				boolean isOverworld = planet.dimension().equals(net.minecraft.world.level.Level.OVERWORLD);
 				drawPlanetAtmosphere(modelView, projection, coreSize, edgeSize, planet.atmosphereColor(), planet.atmosphereStrength(), orbit);
-				drawPlanetFaces(modelView, projection, shader, faces, planetLayout, coreSize, edgeSize, planet.atmosphereColor(), planet.atmosphereStrength(), orbit, false);
+				drawPlanetFaces(modelView, projection, shader, faces, planetLayout, coreSize, edgeSize, planet.atmosphereColor(), planet.atmosphereStrength(), orbit, !isOverworld);
 				if (planet.hasClouds()) {
 					drawPlanetClouds(modelView, projection, coreSize, edgeSize, planet.atmosphereColor(), planet.atmosphereStrength(), orbit);
 				}
+				if (isOverworld) {
+					// Draw while Overworld's depth is still in the buffer, before closer planets clear it.
+					AsteroidRingView.render(modelView, projection, FRAME, SUN, 0.35F * orbit, 1.0F * orbit);
+					RenderSystem.depthMask(true);
+					RenderSystem.clear(org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+					RenderSystem.depthMask(false);
+				}
 			}
-			renderAsteroidRing(modelView, projection, orbit);
-			RenderSystem.depthMask(true);
-			RenderSystem.clear(org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
-			RenderSystem.depthMask(false);
 			return;
 		}
 		@Nullable VertexBuffer @Nullable [] faces = PlanetView.faceMeshes();
@@ -748,25 +755,56 @@ public final class CubeSky {
 		}
 	}
 
-	/** Draws the Overworld's orbital asteroid belt (translucent dust band + low-poly rock silhouettes). */
-	public static void renderAsteroidRing(Matrix4f modelView, Matrix4f projection, float visibility) {
-		if (visibility <= 0.005F) {
+	/** Draws a bright, solid 3D cube sun in the skybox, working both with and without Iris shaders. */
+	public static void renderSun(Matrix4f modelView, Matrix4f projection, float rainBrightness, float alpha) {
+		ShaderInstance shader = sunShader;
+		Matrix3f frame = celestial;
+		if (shader == null || frame == null || alpha <= 0.001F) {
 			return;
 		}
-		if (interplanetary) {
-			Vector4f savedCol3 = FRAME.getColumn(3, new Vector4f());
-			FRAME.identity();
-			FRAME.setColumn(3, new Vector4f(
-				(float) INTERPLANETARY_CAM.x,
-				(float) INTERPLANETARY_CAM.y,
-				(float) INTERPLANETARY_CAM.z,
-				0.0F
-			));
-			try {
-				AsteroidRingView.render(modelView, projection, FRAME, SUN, 0.35F * visibility, 1.0F * visibility);
-			} finally {
-				FRAME.setColumn(3, savedCol3);
-			}
+		float rainFade = Mth.lerp(orbit, Mth.clamp(rainBrightness, 0.0F, 1.0F), 1.0F);
+		float sunDotUp = frame.getColumn(1, new Vector3f()).dot(SURFACE_UP);
+		float horizonFade = Mth.lerp(orbit, Mth.clamp((sunDotUp + 0.18F) / 0.22F, 0.0F, 1.0F), 1.0F);
+		if (rainFade * horizonFade * alpha <= 0.001F) {
+			return;
+		}
+		float hdrScale = (SeamClient.IRIS && dev.cubism.client.compat.iris.IrisLink.shaderPackActive()) ? 5.5F : 1.0F;
+		Matrix4f sunModelView = new Matrix4f(modelView)
+			.rotate(new Quaternionf().setFromNormalized(frame))
+			.translate(0.0F, 100.0F, 0.0F)
+			.rotateY((float) Math.toRadians(38.0))
+			.rotateX((float) Math.toRadians(28.0))
+			.rotateZ((float) Math.toRadians(16.0))
+			.scale(8.5F);
+		VertexBuffer vertices = ensureSunCube();
+		RenderSystem.enableDepthTest();
+		RenderSystem.depthMask(false);
+		RenderSystem.enableCull();
+		RenderSystem.enableBlend();
+		RenderSystem.defaultBlendFunc();
+		RenderSystem.setShaderColor(rainFade, hdrScale, horizonFade, alpha);
+		shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, sunModelView, projection, Minecraft.getInstance().getWindow());
+		shader.apply();
+		if (SeamClient.IRIS) {
+			dev.cubism.client.compat.iris.IrisLink.allowCustomSkyShader();
+		}
+		RenderSystem.enableCull();
+		RenderSystem.depthMask(false);
+		try {
+			vertices.bind();
+			vertices.draw();
+		} finally {
+			shader.clear();
+			VertexBuffer.unbind();
+			RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+			RenderSystem.defaultBlendFunc();
+			RenderSystem.enableCull();
+		}
+	}
+
+	/** Draws the Overworld's orbital asteroid belt (translucent dust band + low-poly rock silhouettes). */
+	public static void renderAsteroidRing(Matrix4f modelView, Matrix4f projection, float visibility) {
+		if (interplanetary || visibility <= 0.005F) {
 			return;
 		}
 		ClientLevel level = Minecraft.getInstance().level;
@@ -792,6 +830,10 @@ public final class CubeSky {
 		if (box != null) {
 			box.close();
 			box = null;
+		}
+		if (sunCube != null) {
+			sunCube.close();
+			sunCube = null;
 		}
 		if (table != null) {
 			table.close();
@@ -829,6 +871,41 @@ public final class CubeSky {
 				vb.upload(mesh);
 				VertexBuffer.unbind();
 				box = vb;
+				return vb;
+			}
+		}
+	}
+
+	private static VertexBuffer ensureSunCube() {
+		if (sunCube != null && !sunCube.isInvalid()) {
+			return sunCube;
+		}
+		try (ByteBufferBuilder bytes = new ByteBufferBuilder(36 * DefaultVertexFormat.POSITION.getVertexSize())) {
+			BufferBuilder builder = new BufferBuilder(bytes, VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION);
+			for (int axis = 0; axis < 3; axis++) {
+				for (int sign = -1; sign <= 1; sign += 2) {
+					Vector3f[] corners = new Vector3f[4];
+					for (int c = 0; c < 4; c++) {
+						float u = (c == 1 || c == 2) ? 1.0F : -1.0F;
+						float v = c >= 2 ? 1.0F : -1.0F;
+						float[] p = new float[3];
+						p[axis] = sign;
+						p[(axis + 1) % 3] = u;
+						p[(axis + 2) % 3] = v;
+						corners[c] = new Vector3f(p[0], p[1], p[2]);
+					}
+					int[] indices = sign > 0 ? new int[] {0, 1, 2, 0, 2, 3} : new int[] {0, 2, 1, 0, 3, 2};
+					for (int index : indices) {
+						builder.addVertex(corners[index].x, corners[index].y, corners[index].z);
+					}
+				}
+			}
+			try (MeshData mesh = builder.buildOrThrow()) {
+				VertexBuffer vb = new VertexBuffer(VertexBuffer.Usage.STATIC);
+				vb.bind();
+				vb.upload(mesh);
+				VertexBuffer.unbind();
+				sunCube = vb;
 				return vb;
 			}
 		}

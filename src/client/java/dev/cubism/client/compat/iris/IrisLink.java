@@ -1,6 +1,7 @@
 package dev.cubism.client.compat.iris;
 
 import net.irisshaders.iris.Iris;
+import net.irisshaders.iris.api.v0.IrisApi;
 import net.irisshaders.iris.gl.blending.DepthColorStorage;
 import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
 import net.irisshaders.iris.pipeline.WorldRenderingPipeline;
@@ -14,6 +15,10 @@ public final class IrisLink {
 
 	public static boolean shadowsActive() {
 		return ShadowRenderingState.areShadowsCurrentlyBeingRendered();
+	}
+
+	public static boolean shaderPackActive() {
+		return IrisApi.getInstance().isShaderPackInUse();
 	}
 
 	/**

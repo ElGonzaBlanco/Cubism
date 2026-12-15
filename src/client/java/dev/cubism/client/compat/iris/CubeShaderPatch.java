@@ -569,6 +569,27 @@ public final class CubeShaderPatch {
 			return source.replace(header, "vec3 GetAuroraBorealisFlat(vec3 viewPos, float VdotU, float dither) {") + CUBE_AURORA;
 		}
 		if (name.endsWith("/lib/atmospherics/sky.glsl")) {
+			// Suppress nighttime moon glare (no planet has a moon) while keeping daytime sun glare.
+			source = source.replace(
+				"            if (0.0 < VdotSML) {\n",
+				"""
+				            #ifdef CUBISM
+				                if (0.0 < VdotSML && (cubism_active == 0 || sunVisibility > 0.5)) {
+				            #else
+				                if (0.0 < VdotSML) {
+				            #endif
+				"""
+			).replace(
+				"        finalSky *= 1.0 + mix(nightFactor, 0.5 + 0.7 * noonFactor, VdotS * 0.5 + 0.5) * pow2(pow2(pow2(VdotS)));\n",
+				"""
+				        #ifdef CUBISM
+				            float cubismGlareDot = cubism_active != 0 ? max(VdotS, 0.0) : VdotS;
+				            finalSky *= 1.0 + mix(cubism_active != 0 ? 0.0 : nightFactor, 0.5 + 0.7 * noonFactor, cubismGlareDot * 0.5 + 0.5) * pow2(pow2(pow2(cubismGlareDot)));
+				        #else
+				            finalSky *= 1.0 + mix(nightFactor, 0.5 + 0.7 * noonFactor, VdotS * 0.5 + 0.5) * pow2(pow2(pow2(VdotS)));
+				        #endif
+				"""
+			);
 			// Above the air the sky is black. The fog toward the sky and the sky in reflections take this color too.
 			source = source.replace("        return finalSky;\n",
 				"""
@@ -681,10 +702,12 @@ public final class CubeShaderPatch {
 		}
 		if (name.endsWith("/program/gbuffers_skybasic.glsl") || name.endsWith("/program/gbuffers_skytextured.glsl")) {
 			// The sun and moon set at the horizon of the ground under the camera. In orbit they set behind the planet,
-			// which draws over them.
+			// which draws over them. Hide the 2D shader sun and moon when Cubism renders its 3D sun cube (and no moon).
 			source = source.replace("GetHorizonFactor(SdotU)", "mix(GetHorizonFactor(SdotU), 1.0, cubismSpace())")
 				.replace("GetHorizonFactor(-SdotU)", "mix(GetHorizonFactor(-SdotU), 1.0, cubismSpace())")
-				.replace("GetHorizonFactor(VdotU)", "mix(GetHorizonFactor(VdotU), 1.0, cubismSpace())");
+				.replace("GetHorizonFactor(VdotU)", "mix(GetHorizonFactor(VdotU), 1.0, cubismSpace())")
+				.replace("            if (absVdotS > sunSizeFactor1) {\n", "            if (absVdotS > sunSizeFactor1 && cubism_active == 0) {\n")
+				.replace("        if (isSun || isMoon) {\n", "        if (isSun || isMoon) {\n            if (cubism_active != 0) discard;\n");
 		}
 		if (name.endsWith("/lib/atmospherics/volumetricLight/volumetricLight.glsl")) {
 			// The light shafts are traced from the camera through the air around it, and past the shadow map they count all

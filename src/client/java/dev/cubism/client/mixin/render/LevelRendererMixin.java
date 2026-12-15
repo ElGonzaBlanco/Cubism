@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -340,6 +341,7 @@ public abstract class LevelRendererMixin {
 		CubeSky.renderSpace(frustumMatrix, projectionMatrix, spaceAlpha);
 		this.cubism$drawStars(frustumMatrix, projectionMatrix, spaceAlpha, setupFog);
 		CubeSky.renderOtherPlanets(frustumMatrix, projectionMatrix, spaceAlpha);
+		CubeSky.renderSun(frustumMatrix, projectionMatrix, 1.0F, spaceAlpha);
 		CubeSky.renderPlanet(frustumMatrix, projectionMatrix);
 	}
 
@@ -370,16 +372,33 @@ public abstract class LevelRendererMixin {
 		return cubism$celestial != null ? new Quaternionf().setFromNormalized(cubism$celestial) : original.call(axis, degrees);
 	}
 
-	@Inject(
+	@WrapOperation(
 		method = "renderSky",
-		at = @At(value = "FIELD", target = "Lnet/minecraft/client/renderer/LevelRenderer;MOON_LOCATION:Lnet/minecraft/resources/ResourceLocation;")
+		at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/BufferUploader;drawWithShader(Lcom/mojang/blaze3d/vertex/MeshData;)V", ordinal = 1)
 	)
-	private void cubism$fadeMoon(
-		Matrix4f frustumMatrix, Matrix4f projectionMatrix, float partialTicks, Camera camera, boolean isFoggy, Runnable setupFog, CallbackInfo ci
+	private void cubism$renderSunCube(
+		MeshData meshData, Operation<Void> original,
+		@Local(argsOnly = true, ordinal = 0) Matrix4f frustumMatrix,
+		@Local(argsOnly = true, ordinal = 1) Matrix4f projectionMatrix
 	) {
 		if (cubism$celestial != null && CubeSky.active()) {
-			RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, cubism$rainBrightness * CubeSky.moonBrightness());
+			meshData.close();
+			CubeSky.renderSun(frustumMatrix, projectionMatrix, cubism$rainBrightness, 1.0F);
+			return;
 		}
+		original.call(meshData);
+	}
+
+	@WrapOperation(
+		method = "renderSky",
+		at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/BufferUploader;drawWithShader(Lcom/mojang/blaze3d/vertex/MeshData;)V", ordinal = 2)
+	)
+	private void cubism$skipMoon(MeshData meshData, Operation<Void> original) {
+		if (cubism$celestial != null && CubeSky.active()) {
+			meshData.close();
+			return;
+		}
+		original.call(meshData);
 	}
 
 	@WrapOperation(
