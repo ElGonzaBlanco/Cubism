@@ -88,6 +88,9 @@ public final class CubeSky {
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "clouds"), DefaultVertexFormat.POSITION_COLOR), shader -> CubeClouds.shader = shader);
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "asteroid_ring"), DefaultVertexFormat.POSITION), shader -> AsteroidRingView.ringShader = shader);
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "asteroid_rock"), DefaultVertexFormat.POSITION_TEX_COLOR), shader -> AsteroidRingView.rockShader = shader);
+				if (SeamClient.SABLE) {
+					event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "reentry_plasma"), DefaultVertexFormat.POSITION_TEX_COLOR), shader -> dev.cubism.client.compat.sable.SableOrbitVfx.plasmaShader = shader);
+				}
 			} catch (java.io.IOException e) {
 				throw new java.io.UncheckedIOException("Failed to register Cubism shaders", e);
 			}

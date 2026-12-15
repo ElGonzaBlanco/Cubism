@@ -39,6 +39,12 @@ public final class ClientConfig {
 	/** Whether F3 shows the line with the storage position, which is only of use when debugging the mod. */
 	public static final boolean showStorageLine = Boolean.parseBoolean(PROPERTIES.getProperty(SHOW_STORAGE_LINE, "false"));
 
+	/** Whether Sable contraptions render atmospheric reentry/ascent plasma and Mach 1 vapor cones. */
+	public static final boolean reentryEffects = Boolean.parseBoolean(PROPERTIES.getProperty("reentryEffects", "true"));
+
+	/** Whether orbital transitions between a planet and cubism:space suppress the dimension loading screen (off by default to prevent stale cross-dimension movement packets). */
+	public static final boolean seamlessSpaceTransition = Boolean.parseBoolean(PROPERTIES.getProperty("seamlessSpaceTransition", "false"));
+
 	/**
 	 * Whether the camera on the ground turns with the ground over a rounded edge. Off, the camera stays upright on the
 	 * face and turns at the seam, for players who feel sick from the tilt. Set in the Accessibility options.
