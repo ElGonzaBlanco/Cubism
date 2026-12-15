@@ -459,11 +459,30 @@ public final class SeamSubLevels {
 			}
 			Vector3d worldPos = sub.logicalPose().transformPosition(new Vector3d(ps.localPos));
 			Vector3d lin = pipeline.getLinearVelocity(sub, new Vector3d());
-			sp.setDeltaMovement(lin.x / 20.0, lin.y / 20.0, lin.z / 20.0);
 			sp.fallDistance = 0.0F;
-			sp.connection.teleport(worldPos.x, worldPos.y, worldPos.z, 0.0F, 0.0F, java.util.EnumSet.of(RelativeMovement.X_ROT, RelativeMovement.Y_ROT));
+			if (sp instanceof EntityMovementExtension ext) {
+				ext.sable$setTrackingSubLevel(sub);
+				ext.sable$setLastTrackingSubLevelID(sub.getUniqueId());
+			}
+			// Phase 1 (first 20 ticks): firmly pin player inside ship while client reloads Iris & receives ship chunks.
+			// Phase 2 (remaining 40 ticks): allow walking freely inside ship bounds, but immediately rescue if they clip out.
+			boolean pinPhase = ps.ticksLeft > 40;
+			BoundingBox3dc bb = sub.boundingBox();
+			Vec3 spWorld = dev.ryanhcode.sable.Sable.HELPER.projectOutOfSubLevel(level, sp.position());
+			boolean insideShip = spWorld.x >= bb.minX() - 1.5 && spWorld.x <= bb.maxX() + 1.5
+				&& spWorld.y >= bb.minY() - 1.5 && spWorld.y <= bb.maxY() + 2.5
+				&& spWorld.z >= bb.minZ() - 1.5 && spWorld.z <= bb.maxZ() + 1.5;
+
+			Vector3d nextLocal = ps.localPos;
+			if (pinPhase || !insideShip) {
+				sp.setDeltaMovement(lin.x / 20.0, lin.y / 20.0, lin.z / 20.0);
+				sp.connection.teleport(worldPos.x, worldPos.y, worldPos.z, 0.0F, 0.0F, java.util.EnumSet.of(RelativeMovement.X_ROT, RelativeMovement.Y_ROT));
+			} else {
+				nextLocal = sub.logicalPose().transformPositionInverse(new Vector3d(spWorld.x, spWorld.y, spWorld.z));
+			}
+
 			if (ps.ticksLeft > 0) {
-				PENDING_STANDING.set(i, new PendingStandingSync(level, ps.playerId, ps.subId, ps.localPos, ps.ticksLeft - 1));
+				PENDING_STANDING.set(i, new PendingStandingSync(level, ps.playerId, ps.subId, nextLocal, ps.ticksLeft - 1));
 			} else {
 				PENDING_STANDING.remove(i);
 			}
@@ -556,9 +575,14 @@ public final class SeamSubLevels {
 		groupSet.addAll(group);
 
 		List<AABB> preBoxes = new ArrayList<>(group.size());
+		List<AABB> playerBoxes = new ArrayList<>(group.size());
+		Set<UUID> groupIds = new java.util.HashSet<>(group.size());
 		for (ServerSubLevel sub : group) {
+			groupIds.add(sub.getUniqueId());
 			BoundingBox3dc bb = sub.boundingBox();
-			preBoxes.add(new AABB(bb.minX(), bb.minY(), bb.minZ(), bb.maxX(), bb.maxY(), bb.maxZ()).inflate(3.0));
+			AABB rawBox = new AABB(bb.minX(), bb.minY(), bb.minZ(), bb.maxX(), bb.maxY(), bb.maxZ());
+			preBoxes.add(rawBox.inflate(3.0));
+			playerBoxes.add(rawBox.inflate(10.0));
 		}
 
 		List<StandingCrew> standing = new ArrayList<>();
@@ -611,6 +635,16 @@ public final class SeamSubLevels {
 				continue;
 			}
 			boolean sticking = entity instanceof EntityMovementExtension ext && groupSet.contains(ext.sable$getTrackingSubLevel());
+			if (!sticking && entity instanceof ServerPlayer && entity instanceof EntityMovementExtension ext
+				&& ext.sable$getLastTrackingSubLevelID() != null && groupIds.contains(ext.sable$getLastTrackingSubLevelID())) {
+				Vec3 pWorld = dev.ryanhcode.sable.Sable.HELPER.projectOutOfSubLevel(srcLevel, entity.position());
+				for (AABB box : playerBoxes) {
+					if (box.inflate(4.0).contains(pWorld)) {
+						sticking = true;
+						break;
+					}
+				}
+			}
 			if (!sticking && entity instanceof EntityStickExtension stick && stick.sable$getPlotPosition() != null) {
 				BlockPos stickPos = BlockPos.containing(stick.sable$getPlotPosition());
 				for (ServerSubLevel sub : group) {
@@ -622,26 +656,42 @@ public final class SeamSubLevels {
 			}
 			boolean insideBox = false;
 			if (!sticking) {
-				AABB ebb = entity.getBoundingBox();
-				for (AABB box : preBoxes) {
-					if (box.intersects(ebb)) {
-						insideBox = true;
-						break;
+				if (entity instanceof ServerPlayer) {
+					Vec3 pWorld = dev.ryanhcode.sable.Sable.HELPER.projectOutOfSubLevel(srcLevel, entity.position());
+					for (AABB box : playerBoxes) {
+						if (box.contains(pWorld)) {
+							insideBox = true;
+							break;
+						}
+					}
+				} else {
+					AABB ebb = entity.getBoundingBox();
+					for (AABB box : preBoxes) {
+						if (box.intersects(ebb)) {
+							insideBox = true;
+							break;
+						}
 					}
 				}
 			}
 			if (sticking || insideBox) {
 				captured.add(entity);
-				Vec3 dstPos = SableCommonLink.isPlotPos(srcLevel, entity.blockPosition())
-					? entity.position()
-					: dstOrigin.add(entity.position().subtract(srcOrigin));
 				ServerSubLevel anchor = entity instanceof EntityMovementExtension ext && ext.sable$getTrackingSubLevel() instanceof ServerSubLevel s && groupSet.contains(s)
 					? s
 					: group.getFirst();
-				Vector3d localPos = entity instanceof ServerPlayer
-					? anchor.logicalPose().transformPositionInverse(new Vector3d(entity.getX(), entity.getY(), entity.getZ()))
-					: null;
-				standing.add(new StandingCrew(entity, dstPos, entity.getDeltaMovement(), anchor, localPos));
+				if (entity instanceof ServerPlayer) {
+					Vec3 pWorld = dev.ryanhcode.sable.Sable.HELPER.projectOutOfSubLevel(srcLevel, entity.position());
+					Vec3 dstPos = dstOrigin.add(pWorld.subtract(srcOrigin));
+					Vector3d lin = srcPipeline.getLinearVelocity(anchor, new Vector3d());
+					Vec3 shipVel = new Vec3(lin.x / 20.0, lin.y / 20.0, lin.z / 20.0);
+					Vector3d localPos = anchor.logicalPose().transformPositionInverse(new Vector3d(pWorld.x, pWorld.y, pWorld.z));
+					standing.add(new StandingCrew(entity, dstPos, shipVel, anchor, localPos));
+				} else {
+					Vec3 dstPos = SableCommonLink.isPlotPos(srcLevel, entity.blockPosition())
+						? entity.position()
+						: dstOrigin.add(entity.position().subtract(srcOrigin));
+					standing.add(new StandingCrew(entity, dstPos, entity.getDeltaMovement(), anchor, null));
+				}
 			}
 		}
 
@@ -848,8 +898,15 @@ public final class SeamSubLevels {
 				if (dstSub != null) {
 					Vector3d lin = dstPipeline.getLinearVelocity(dstSub, new Vector3d());
 					movedPlayer.setDeltaMovement(lin.x / 20.0, lin.y / 20.0, lin.z / 20.0);
+					movedPlayer.fallDistance = 0.0F;
+					if (movedPlayer instanceof EntityMovementExtension ext) {
+						ext.sable$setTrackingSubLevel(dstSub);
+						ext.sable$setLastTrackingSubLevelID(dstSub.getUniqueId());
+					}
 					if (crew.localPos != null) {
-						PENDING_STANDING.add(new PendingStandingSync(dstLevel, movedPlayer.getUUID(), dstSub.getUniqueId(), crew.localPos, 40));
+						Vector3d wp = dstSub.logicalPose().transformPosition(new Vector3d(crew.localPos));
+						movedPlayer.connection.teleport(wp.x, wp.y, wp.z, 0.0F, 0.0F, java.util.EnumSet.of(RelativeMovement.X_ROT, RelativeMovement.Y_ROT));
+						PENDING_STANDING.add(new PendingStandingSync(dstLevel, movedPlayer.getUUID(), dstSub.getUniqueId(), crew.localPos, 60));
 					}
 				}
 			}
@@ -894,9 +951,14 @@ public final class SeamSubLevels {
 		Set<ServerSubLevel> groupSet = Collections.newSetFromMap(new IdentityHashMap<>());
 		groupSet.addAll(group);
 		List<AABB> preBoxes = new ArrayList<>(group.size());
+		List<AABB> playerBoxes = new ArrayList<>(group.size());
+		Set<UUID> groupIds = new java.util.HashSet<>(group.size());
 		for (ServerSubLevel sub : group) {
+			groupIds.add(sub.getUniqueId());
 			BoundingBox3dc bb = sub.boundingBox();
-			preBoxes.add(new AABB(bb.minX(), bb.minY(), bb.minZ(), bb.maxX(), bb.maxY(), bb.maxZ()).inflate(3.0));
+			AABB rawBox = new AABB(bb.minX(), bb.minY(), bb.minZ(), bb.maxX(), bb.maxY(), bb.maxZ());
+			preBoxes.add(rawBox.inflate(3.0));
+			playerBoxes.add(rawBox.inflate(10.0));
 		}
 		List<Entity> toMove = new ArrayList<>();
 		for (Entity entity : level.getAllEntities()) {

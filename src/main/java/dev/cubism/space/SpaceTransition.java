@@ -55,7 +55,7 @@ public final class SpaceTransition {
 				if (player.isPassenger() || isOnCooldown(player.getUUID(), now)) {
 					continue;
 				}
-				if (CubismMod.SABLE && SableCommonLink.isTrackingSubLevel(player)) {
+				if (CubismMod.SABLE && SableCommonLink.isAboardSubLevel(player)) {
 					continue;
 				}
 				PlanetRegistry.PlanetEntry closest = PlanetRegistry.closest(player.getX(), player.getY(), player.getZ(), false);
@@ -93,7 +93,7 @@ public final class SpaceTransition {
 			if (player.isPassenger() || isOnCooldown(player.getUUID(), now)) {
 				continue;
 			}
-			if (CubismMod.SABLE && SableCommonLink.isTrackingSubLevel(player)) {
+			if (CubismMod.SABLE && SableCommonLink.isAboardSubLevel(player)) {
 				continue;
 			}
 			if (!layout.inSpace(Mth.floor(player.getX()), Mth.floor(player.getZ()))) {

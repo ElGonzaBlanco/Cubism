@@ -329,6 +329,12 @@ public final class CubeNetworking {
 			});
 		});
 
+		NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedOutEvent event) -> {
+			if (CubismMod.SABLE && event.getEntity() instanceof ServerPlayer player) {
+				dev.cubism.compat.sable.SableCommonLink.onPlayerLogout(player);
+			}
+		});
+
 		NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedInEvent event) -> {
 			if (!(event.getEntity() instanceof ServerPlayer player)) {
 				return;
@@ -336,6 +342,7 @@ public final class CubeNetworking {
 			dev.cubism.space.SpaceTransition.markCooldown(player.getUUID(), player.level().getGameTime() + 40L);
 			MinecraftServer server = player.server;
 			if (CubismMod.SABLE) {
+				dev.cubism.compat.sable.SableCommonLink.onPlayerLogin(player);
 				dev.cubism.compat.sable.ShipLinkSavedData.get(server).syncPlayer(player);
 			}
 			if (SeamLayout.of(server.overworld()) != null) {

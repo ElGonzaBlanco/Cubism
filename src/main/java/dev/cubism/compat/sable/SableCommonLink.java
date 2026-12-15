@@ -9,11 +9,14 @@ import dev.ryanhcode.sable.mixinterface.clip_overwrite.ClipContextExtension;
 import dev.ryanhcode.sable.mixinterface.clip_overwrite.LevelPoseProviderExtension;
 import dev.ryanhcode.sable.mixinterface.entity.entity_sublevel_collision.EntityMovementExtension;
 import dev.ryanhcode.sable.mixinterface.entity.entity_sublevel_collision.LivingEntityMovementExtension;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import dev.ryanhcode.sable.sublevel.plot.LevelPlot;
 import dev.cubism.cube.SeamLayout;
 import dev.cubism.seam.SeamInteraction;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ChunkPos;
@@ -139,6 +142,156 @@ public final class SableCommonLink {
 	/** True when {@code entity} is currently standing on / tracking a Sable sublevel. */
 	public static boolean isTrackingSubLevel(Entity entity) {
 		return entity instanceof EntityMovementExtension ext && ext.sable$getTrackingSubLevel() != null;
+	}
+
+	/**
+	 * True when {@code entity} is standing on, jumping inside, or immediately adjacent to an active Sable sublevel,
+	 * so standalone {@link dev.cubism.space.SpaceTransition} waits for {@link SeamSubLevels} to transfer them together.
+	 */
+	public static boolean isAboardSubLevel(Entity entity) {
+		if (isTrackingSubLevel(entity)) {
+			return true;
+		}
+		SubLevelContainer container = SubLevelContainer.getContainer(entity.level());
+		if (container == null) {
+			return false;
+		}
+		Vec3 worldPos = Sable.HELPER.projectOutOfSubLevel(entity.level(), entity.position());
+		java.util.UUID lastId = entity instanceof EntityMovementExtension ext ? ext.sable$getLastTrackingSubLevelID() : null;
+		for (SubLevel sub : container.getAllSubLevels()) {
+			if (sub.isRemoved()) {
+				continue;
+			}
+			var bb = sub.boundingBox();
+			double pad = (lastId != null && lastId.equals(sub.getUniqueId())) ? 12.0 : 8.0;
+			if (worldPos.x >= bb.minX() - pad && worldPos.x <= bb.maxX() + pad
+				&& worldPos.y >= bb.minY() - pad && worldPos.y <= bb.maxY() + pad
+				&& worldPos.z >= bb.minZ() - pad && worldPos.z <= bb.maxZ() + pad) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static final String LOGOUT_PLOT_TAG = "CubismPlotLogoutPos";
+
+	/**
+	 * Before vanilla saves {@code playerdata} on logout, ejects a player seated inside a Sable plot (~20.48M)
+	 * out to the ship's real world coordinates and persists the ship-local position so rejoining loads the ship
+	 * chunks and places them right back on deck instead of stranding them in the hidden plot grid.
+	 */
+	public static void onPlayerLogout(ServerPlayer player) {
+		if (!(player.level() instanceof ServerLevel level)) {
+			return;
+		}
+		BlockPos checkPos = player.isPassenger() ? player.getRootVehicle().blockPosition() : player.blockPosition();
+		if (!isPlotPos(level, checkPos)) {
+			return;
+		}
+		Vec3 worldPos = Sable.HELPER.projectOutOfSubLevel(level, player.position());
+		if (isPlotPos(level, BlockPos.containing(worldPos))) {
+			return;
+		}
+		net.minecraft.nbt.CompoundTag tag = new net.minecraft.nbt.CompoundTag();
+		tag.putString("dim", level.dimension().location().toString());
+		tag.putDouble("x", worldPos.x);
+		tag.putDouble("y", worldPos.y + 0.5);
+		tag.putDouble("z", worldPos.z);
+		if (Sable.HELPER.getContaining(level, checkPos) instanceof ServerSubLevel sub) {
+			Vector3d sp = sub.logicalPose().position();
+			tag.putUUID("subId", sub.getUniqueId());
+			tag.putInt("chunkX", net.minecraft.util.Mth.floor(sp.x) >> 4);
+			tag.putInt("chunkZ", net.minecraft.util.Mth.floor(sp.z) >> 4);
+			Vector3d local = sub.logicalPose().transformPositionInverse(new Vector3d(worldPos.x, worldPos.y + 0.5, worldPos.z));
+			tag.putDouble("lx", local.x);
+			tag.putDouble("ly", local.y);
+			tag.putDouble("lz", local.z);
+		}
+		player.getPersistentData().put(LOGOUT_PLOT_TAG, tag);
+		if (player.isPassenger()) {
+			player.stopRiding();
+		}
+		player.setPos(worldPos.x, worldPos.y + 0.5, worldPos.z);
+		player.fallDistance = 0.0F;
+	}
+
+	/**
+	 * Recovers a player who logged in stranded inside Sable's ~20.48M plot grid (e.g. after a crash or older save)
+	 * and re-anchors players who logged out cleanly from a ship seat via {@link #onPlayerLogout}.
+	 */
+	public static void onPlayerLogin(ServerPlayer player) {
+		if (!(player.level() instanceof ServerLevel level)) {
+			return;
+		}
+		boolean hasSaved = player.getPersistentData().contains(LOGOUT_PLOT_TAG);
+		net.minecraft.nbt.CompoundTag saved = hasSaved ? player.getPersistentData().getCompound(LOGOUT_PLOT_TAG).copy() : null;
+		if (hasSaved) {
+			player.getPersistentData().remove(LOGOUT_PLOT_TAG);
+		}
+
+		boolean strandedInPlot = !player.isPassenger() && isPlotPos(level, player.blockPosition());
+		if (!strandedInPlot && saved == null) {
+			return;
+		}
+
+		// 1. If the player is already inside a loaded sublevel plot, project directly out to its world pose.
+		if (strandedInPlot && Sable.HELPER.getContaining(level, player.blockPosition()) instanceof ServerSubLevel loadedSub) {
+			Vector3d local = new Vector3d(player.getX(), player.getY() + 0.5, player.getZ());
+			Vector3d world = loadedSub.logicalPose().transformPosition(new Vector3d(local));
+			player.teleportTo(level, world.x, world.y, world.z, player.getYRot(), player.getXRot());
+			player.fallDistance = 0.0F;
+			SeamSubLevels.queueStandingSync(level, player.getUUID(), loadedSub.getUniqueId(), local, 25);
+			return;
+		}
+
+		// 2. Use saved logout ship info (works for both clean logouts and unloaded-ship recovery).
+		if (saved != null && saved.getString("dim").equals(level.dimension().location().toString())) {
+			double wx = saved.getDouble("x");
+			double wy = saved.getDouble("y");
+			double wz = saved.getDouble("z");
+			if (saved.hasUUID("subId")) {
+				java.util.UUID subId = saved.getUUID("subId");
+				ServerSubLevel sub = ShipRecallService.ensureSubLevelLoaded(level, subId, saved.getInt("chunkX"), saved.getInt("chunkZ"), true);
+				if (sub != null) {
+					Vector3d local = new Vector3d(saved.getDouble("lx"), saved.getDouble("ly"), saved.getDouble("lz"));
+					Vector3d world = sub.logicalPose().transformPosition(new Vector3d(local));
+					player.teleportTo(level, world.x, world.y, world.z, player.getYRot(), player.getXRot());
+					player.fallDistance = 0.0F;
+					SeamSubLevels.queueStandingSync(level, player.getUUID(), sub.getUniqueId(), local, 25);
+					return;
+				}
+			}
+			if (strandedInPlot) {
+				player.teleportTo(level, wx, wy, wz, player.getYRot(), player.getXRot());
+				player.fallDistance = 0.0F;
+				return;
+			}
+		}
+
+		if (!strandedInPlot) {
+			return;
+		}
+
+		// 3. Fallback for already-stranded saves: recover via ShipLinkSavedData (linked ship) or Overworld spawn.
+		ShipLinkSavedData.ShipRecord linked = ShipLinkSavedData.get(player.server).getShipForPlayer(player.getUUID());
+		if (linked != null) {
+			ServerLevel shipLevel = player.server.getLevel(linked.dimension());
+			if (shipLevel != null) {
+				ServerSubLevel sub = ShipRecallService.ensureSubLevelLoaded(shipLevel, linked.subLevelId(), linked.chunkX(), linked.chunkZ(), true);
+				double tx = sub != null ? sub.logicalPose().position().x() : linked.x();
+				double ty = (sub != null ? sub.boundingBox().maxY() : linked.y()) + 1.5;
+				double tz = sub != null ? sub.logicalPose().position().z() : linked.z();
+				player.teleportTo(shipLevel, tx, ty, tz, player.getYRot(), player.getXRot());
+				player.fallDistance = 0.0F;
+				return;
+			}
+		}
+
+		// 4. Last-resort safe fallback: Overworld shared spawn so the player is never stuck at ~20.48M.
+		ServerLevel overworld = player.server.overworld();
+		Vec3 spawn = overworld.getSharedSpawnPos().getBottomCenter();
+		player.teleportTo(overworld, spawn.x, spawn.y, spawn.z, overworld.getSharedSpawnAngle(), 0.0F);
+		player.fallDistance = 0.0F;
 	}
 
 	/** Rotates {@code entity}'s Sable inherited velocity across a seam when present. */
