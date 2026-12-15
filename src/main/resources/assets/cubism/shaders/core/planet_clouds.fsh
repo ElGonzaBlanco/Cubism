@@ -6,6 +6,7 @@ uniform mat4 TextureMat;
 uniform vec4 ColorModulator;
 uniform vec3 ModelOffset;
 uniform vec4 AtmosphereColor;
+uniform float CloudHdr;
 
 in vec3 faceDirection;
 
@@ -111,20 +112,32 @@ void main() {
 
     vec3 pCloud = cam + dir * t;
     float drift = ColorModulator.w;
-    float scale = 3.5 / max(32.0, planetRadius);
-    float n = fbm(pCloud * scale + vec3(drift, 0.0, drift * 0.35));
-    float cloud = smoothstep(0.48, 0.72, n);
+    float scale = 3.6 / max(32.0, planetRadius);
+    // Blend lightly quantized coordinates for crisp Minecraft-style cloud silhouettes.
+    vec3 blockyCloud = floor(pCloud * 0.26 + 0.5) / 0.26;
+    vec3 samplePos = mix(pCloud, blockyCloud, 0.35);
+    vec3 driftOffset = vec3(drift, 0.0, drift * 0.35);
+    float n = fbm(samplePos * scale + driftOffset);
+    float cloud = smoothstep(0.44, 0.65, n);
     if (cloud <= 0.005) {
         discard;
     }
 
     vec3 ex = pCloud - clamp(pCloud, -inner, inner);
     vec3 normal = length(ex) > 0.0 ? normalize(ex) : normalize(pCloud + vec3(0.0, 1e-4, 0.0));
-    float sunLit = smoothstep(-0.20, 0.40, dot(normal, ModelOffset));
-    float light = mix(0.10, 1.0, sunLit);
+    vec3 sunDir = normalize(ModelOffset);
+    float sunLit = smoothstep(-0.18, 0.38, dot(normal, sunDir));
+    float light = mix(0.08, 1.25, sunLit);
 
-    // Tinted by the planet's atmosphere color so each planet has matching clouds.
-    vec3 cloudRgb = mix(vec3(1.0), AtmosphereColor.rgb, 0.65) * light;
-    float alpha = cloud * 0.78 * orbitFade * clamp(AtmosphereColor.a * 1.4, 0.4, 1.0);
+    // Subtle sunlit ridge relief on clouds so tops read crisp white.
+    float nSun = fbm((samplePos + sunDir * 4.5) * scale + driftOffset);
+    float cloudRelief = clamp(0.85 + 0.65 * (n - nSun), 0.65, 1.30);
+
+    // Keep Earth-like clouds crisp white while preserving heavy atmospheric tint on gas giants and warm worlds.
+    float blueDom = smoothstep(0.0, 0.25, AtmosphereColor.b - AtmosphereColor.r);
+    vec3 cloudTint = mix(vec3(1.0), AtmosphereColor.rgb, mix(0.65, 0.14, blueDom));
+    float hdr = mix(1.0, max(CloudHdr, 1.0), sunLit);
+    vec3 cloudRgb = cloudTint * mix(vec3(0.72, 0.82, 1.0), vec3(1.12, 1.07, 0.98), sunLit) * (light * cloudRelief * hdr);
+    float alpha = cloud * 0.86 * orbitFade * clamp(AtmosphereColor.a * 1.45, 0.45, 1.0);
     fragColor = vec4(cloudRgb * alpha, alpha);
 }

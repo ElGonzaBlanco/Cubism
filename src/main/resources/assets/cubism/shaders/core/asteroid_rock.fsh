@@ -40,13 +40,24 @@ void main() {
     float stoneTint = vertexColor.a;
 
     vec3 sunDir = normalize(ModelOffset);
+    vec3 viewDir = normalize(cam - rockPosition);
     float ndotl = dot(normal, sunDir);
     float direct = max(ndotl, 0.0);
     float wrap = clamp(ndotl * 0.5 + 0.5, 0.0, 1.0);
     float shadow = planetShadow(rockPosition, sunDir);
-    // Match unified space lighting used by DH and Sodium (0.14+0.14*wrap ambient + 0.95*direct*shadow sun)
-    float light = (0.14 + 0.14 * wrap) + (0.95 * direct) * shadow;
+    float fresnel = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 2.8);
+    float sunRimGate = 0.65 * smoothstep(-0.35, 0.45, ndotl) + 0.35 * pow(max(dot(-viewDir, sunDir), 0.0), 2.5);
 
-    vec3 lit = texCol * stoneTint * vec3(0.94, 0.96, 1.00) * light;
+    // Crisp dark volcanic rock albedo with readable shadow, warm sun key, subtle golden rim, and tight facet glint
+    vec3 rockAlbedo = texCol * stoneTint;
+    vec3 halfVec = normalize(sunDir + viewDir);
+    float spec = pow(max(dot(normal, halfVec), 0.0), 32.0) * direct * shadow;
+
+    vec3 ambCol = vec3(0.10, 0.13, 0.21) * (0.90 + 0.30 * wrap);
+    vec3 sunCol = vec3(1.55, 1.34, 1.02) * (1.05 * direct * shadow);
+    vec3 rimCol = vec3(1.15, 0.88, 0.46) * (fresnel * sunRimGate * shadow * 0.42 * ColorModulator.r);
+    vec3 specCol = vec3(1.20, 1.05, 0.80) * (spec * 0.22);
+
+    vec3 lit = rockAlbedo * (ambCol + sunCol + rimCol) + specCol;
     fragColor = vec4(lit, clamp(ColorModulator.a * nearFade, 0.0, 1.0));
 }

@@ -45,6 +45,12 @@ public final class ClientConfig {
 	/** Whether orbital transitions between a planet and cubism:space suppress the dimension loading screen. */
 	public static final boolean seamlessSpaceTransition = Boolean.parseBoolean(PROPERTIES.getProperty("seamlessSpaceTransition", "true"));
 
+	/** Intensity multiplier for the sun's orbital corona and horizontal anamorphic lens flare (0 disables flare). */
+	public static final float sunFlareIntensity = parseFloat("sunFlareIntensity", 1.0F, 0.0F, 3.0F);
+
+	/** Strength multiplier for warm golden rim lighting in cubism:space and high orbit (0 disables rim). */
+	public static final float spaceRimLightStrength = parseFloat("spaceRimLightStrength", 1.0F, 0.0F, 3.0F);
+
 	/**
 	 * Whether the camera on the ground turns with the ground over a rounded edge. Off, the camera stays upright on the
 	 * face and turns at the seam, for players who feel sick from the tilt. Set in the Accessibility options.
@@ -62,6 +68,19 @@ public final class ClientConfig {
 		edgeCameraTilt = value;
 		PROPERTIES.setProperty(EDGE_CAMERA_TILT, Boolean.toString(value));
 		store(PROPERTIES);
+	}
+
+	private static float parseFloat(String key, float fallback, float min, float max) {
+		String raw = PROPERTIES.getProperty(key);
+		if (raw == null) {
+			return fallback;
+		}
+		try {
+			float v = Float.parseFloat(raw.trim());
+			return Float.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback;
+		} catch (NumberFormatException ignored) {
+			return fallback;
+		}
 	}
 
 	private static Properties read() {

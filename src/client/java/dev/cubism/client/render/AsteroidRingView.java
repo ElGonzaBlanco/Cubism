@@ -89,7 +89,7 @@ public final class AsteroidRingView {
 		RenderSystem.enableBlend();
 		RenderSystem.defaultBlendFunc();
 		RenderSystem.depthMask(writeDepth);
-		RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, alpha);
+		RenderSystem.setShaderColor(dev.cubism.client.ClientConfig.spaceRimLightStrength, 1.0F, 1.0F, alpha);
 		RenderSystem.setTextureMatrix(frame);
 		Uniform modelOffset = shader.getUniform("ModelOffset");
 		if (modelOffset != null) {

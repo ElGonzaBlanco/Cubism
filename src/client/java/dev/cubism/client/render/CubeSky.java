@@ -47,8 +47,10 @@ public final class CubeSky {
 	private static @Nullable ShaderInstance atmosphereShader;
 	private static @Nullable ShaderInstance planetCloudsShader;
 	private static @Nullable ShaderInstance sunShader;
+	private static @Nullable ShaderInstance sunCoronaShader;
 	private static @Nullable VertexBuffer box;
 	private static @Nullable VertexBuffer sunCube;
+	private static @Nullable VertexBuffer sunCoronaQuad;
 	private static @Nullable DynamicTexture table;
 	private static boolean active;
 	private static boolean interplanetary;
@@ -84,6 +86,7 @@ public final class CubeSky {
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "atmosphere"), DefaultVertexFormat.POSITION), shader -> atmosphereShader = shader);
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "planet_clouds"), DefaultVertexFormat.POSITION), shader -> planetCloudsShader = shader);
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "sun"), DefaultVertexFormat.POSITION), shader -> sunShader = shader);
+				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "sun_corona"), DefaultVertexFormat.POSITION), shader -> sunCoronaShader = shader);
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "planet"), DefaultVertexFormat.POSITION_COLOR), shader -> PlanetView.shader = shader);
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "clouds"), DefaultVertexFormat.POSITION_COLOR), shader -> CubeClouds.shader = shader);
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "asteroid_ring"), DefaultVertexFormat.POSITION), shader -> AsteroidRingView.ringShader = shader);
@@ -633,8 +636,13 @@ public final class CubeSky {
 		}
 	}
 
+	private static boolean irisShaderPackActive() {
+		return SeamClient.IRIS && dev.cubism.client.compat.iris.IrisLink.shaderPackActive();
+	}
+
 	private static void drawPlanetAtmosphere(Matrix4f modelView, Matrix4f projection, float coreSize, float edgeSize, int atmoColor, float atmoStrength, float fade) {
-		drawPlanetBoxShader(atmosphereShader, modelView, projection, coreSize, edgeSize, fade, planetSkyEnd, atmoColor, atmoStrength);
+		float hdrScale = irisShaderPackActive() ? 1.45F : 1.0F;
+		drawPlanetBoxShader(atmosphereShader, modelView, projection, coreSize, edgeSize, fade, hdrScale, atmoColor, atmoStrength);
 	}
 
 	private static void drawPlanetClouds(Matrix4f modelView, Matrix4f projection, float coreSize, float edgeSize, int atmoColor, float atmoStrength, float fade) {
@@ -651,6 +659,7 @@ public final class CubeSky {
 			return;
 		}
 		VertexBuffer vertices = ensureBox();
+		RenderSystem.disableDepthTest();
 		RenderSystem.disableCull();
 		RenderSystem.enableBlend();
 		RenderSystem.blendFuncSeparate(
@@ -673,11 +682,16 @@ public final class CubeSky {
 				atmoStrength
 			);
 		}
+		Uniform cloudHdrUniform = shader.getUniform("CloudHdr");
+		if (cloudHdrUniform != null) {
+			cloudHdrUniform.set(irisShaderPackActive() ? 1.15F : 1.0F);
+		}
 		shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, modelView, projection, Minecraft.getInstance().getWindow());
 		shader.apply();
 		if (SeamClient.IRIS) {
 			dev.cubism.client.compat.iris.IrisLink.allowCustomSkyShader();
 		}
+		RenderSystem.disableDepthTest();
 		RenderSystem.depthMask(false);
 		try {
 			vertices.bind();
@@ -688,6 +702,7 @@ public final class CubeSky {
 			RenderSystem.resetTextureMatrix();
 			RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
 			RenderSystem.defaultBlendFunc();
+			RenderSystem.enableDepthTest();
 			RenderSystem.enableCull();
 		}
 	}
@@ -716,7 +731,8 @@ public final class CubeSky {
 		RenderSystem.clear(org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
 		RenderSystem.enableBlend();
 		RenderSystem.defaultBlendFunc();
-		RenderSystem.setShaderColor(coreSize, edgeSize, fade, planetSkyEnd);
+		float planetHdrScale = irisShaderPackActive() ? 1.35F : 1.0F;
+		RenderSystem.setShaderColor(coreSize, edgeSize, fade, planetHdrScale);
 		RenderSystem.setTextureMatrix(FRAME);
 		Uniform modelOffset = shader.getUniform("ModelOffset");
 		if (modelOffset != null) {
@@ -758,7 +774,7 @@ public final class CubeSky {
 		}
 	}
 
-	/** Draws a bright, solid 3D cube sun in the skybox, working both with and without Iris shaders. */
+	/** Draws a bright, solid 3D cube sun and orbital corona/flare in the skybox, working both with and without Iris shaders. */
 	public static void renderSun(Matrix4f modelView, Matrix4f projection, float rainBrightness, float alpha) {
 		ShaderInstance shader = sunShader;
 		Matrix3f frame = celestial;
@@ -768,17 +784,22 @@ public final class CubeSky {
 		float rainFade = Mth.lerp(orbit, Mth.clamp(rainBrightness, 0.0F, 1.0F), 1.0F);
 		float sunDotUp = frame.getColumn(1, new Vector3f()).dot(SURFACE_UP);
 		float horizonFade = Mth.lerp(orbit, Mth.clamp((sunDotUp + 0.18F) / 0.22F, 0.0F, 1.0F), 1.0F);
-		if (rainFade * horizonFade * alpha <= 0.001F) {
+		float visibility = rainFade * horizonFade * alpha;
+		if (visibility <= 0.001F) {
 			return;
 		}
-		float hdrScale = (SeamClient.IRIS && dev.cubism.client.compat.iris.IrisLink.shaderPackActive()) ? 5.5F : 1.0F;
+		boolean irisActive = irisShaderPackActive();
+		renderSunCorona(modelView, projection, frame, visibility, irisActive);
+
+		float hdrScale = irisActive ? Mth.lerp(orbit, 4.8F, 7.5F) : 1.0F;
+		float sunScale = Mth.lerp(orbit, 7.6F, 5.6F);
 		Matrix4f sunModelView = new Matrix4f(modelView)
 			.rotate(new Quaternionf().setFromNormalized(frame))
 			.translate(0.0F, 100.0F, 0.0F)
 			.rotateY((float) Math.toRadians(38.0))
 			.rotateX((float) Math.toRadians(28.0))
 			.rotateZ((float) Math.toRadians(16.0))
-			.scale(8.5F);
+			.scale(sunScale);
 		VertexBuffer vertices = ensureSunCube();
 		RenderSystem.enableDepthTest();
 		RenderSystem.depthMask(false);
@@ -796,6 +817,56 @@ public final class CubeSky {
 		try {
 			vertices.bind();
 			vertices.draw();
+		} finally {
+			shader.clear();
+			VertexBuffer.unbind();
+			RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+			RenderSystem.defaultBlendFunc();
+			RenderSystem.enableCull();
+		}
+	}
+
+	private static void renderSunCorona(Matrix4f modelView, Matrix4f projection, Matrix3f frame, float visibility, boolean irisActive) {
+		ShaderInstance shader = sunCoronaShader;
+		float flareIntensity = dev.cubism.client.ClientConfig.sunFlareIntensity;
+		if (shader == null || flareIntensity <= 0.001F) {
+			return;
+		}
+		Vector3f sunViewPos = frame.getColumn(1, new Vector3f()).normalize();
+		modelView.transformDirection(sunViewPos).mul(102.0F);
+		if (sunViewPos.z >= -8.0F) {
+			return;
+		}
+		float edgeVis = Mth.clamp((-sunViewPos.z - 8.0F) / 20.0F, 0.0F, 1.0F);
+		float coronaVis = visibility * edgeVis;
+		if (coronaVis <= 0.001F) {
+			return;
+		}
+		// Screen-aligned view-space billboard so the anamorphic streak stays horizontal regardless of camera roll.
+		Matrix4f coronaModelView = new Matrix4f()
+			.translate(sunViewPos.x, sunViewPos.y, sunViewPos.z)
+			.scale(92.0F, 40.0F, 1.0F);
+		float coronaHdr = irisActive ? 2.5F : 1.0F;
+		VertexBuffer quad = ensureSunCoronaQuad();
+		RenderSystem.enableDepthTest();
+		RenderSystem.depthMask(false);
+		RenderSystem.disableCull();
+		RenderSystem.enableBlend();
+		RenderSystem.blendFuncSeparate(
+			GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE,
+			GlStateManager.SourceFactor.ZERO, GlStateManager.DestFactor.ONE
+		);
+		RenderSystem.setShaderColor(coronaVis, coronaHdr, orbit, flareIntensity);
+		shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, coronaModelView, projection, Minecraft.getInstance().getWindow());
+		shader.apply();
+		if (SeamClient.IRIS) {
+			dev.cubism.client.compat.iris.IrisLink.allowCustomSkyShader();
+		}
+		RenderSystem.disableCull();
+		RenderSystem.depthMask(false);
+		try {
+			quad.bind();
+			quad.draw();
 		} finally {
 			shader.clear();
 			VertexBuffer.unbind();
@@ -837,6 +908,10 @@ public final class CubeSky {
 		if (sunCube != null) {
 			sunCube.close();
 			sunCube = null;
+		}
+		if (sunCoronaQuad != null) {
+			sunCoronaQuad.close();
+			sunCoronaQuad = null;
 		}
 		if (table != null) {
 			table.close();
@@ -909,6 +984,29 @@ public final class CubeSky {
 				vb.upload(mesh);
 				VertexBuffer.unbind();
 				sunCube = vb;
+				return vb;
+			}
+		}
+	}
+
+	private static VertexBuffer ensureSunCoronaQuad() {
+		if (sunCoronaQuad != null && !sunCoronaQuad.isInvalid()) {
+			return sunCoronaQuad;
+		}
+		try (ByteBufferBuilder bytes = new ByteBufferBuilder(6 * DefaultVertexFormat.POSITION.getVertexSize())) {
+			BufferBuilder builder = new BufferBuilder(bytes, VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION);
+			builder.addVertex(-1.0F, -1.0F, 0.0F);
+			builder.addVertex( 1.0F, -1.0F, 0.0F);
+			builder.addVertex( 1.0F,  1.0F, 0.0F);
+			builder.addVertex(-1.0F, -1.0F, 0.0F);
+			builder.addVertex( 1.0F,  1.0F, 0.0F);
+			builder.addVertex(-1.0F,  1.0F, 0.0F);
+			try (MeshData mesh = builder.buildOrThrow()) {
+				VertexBuffer vb = new VertexBuffer(VertexBuffer.Usage.STATIC);
+				vb.bind();
+				vb.upload(mesh);
+				VertexBuffer.unbind();
+				sunCoronaQuad = vb;
 				return vb;
 			}
 		}

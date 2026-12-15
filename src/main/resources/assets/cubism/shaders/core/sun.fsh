@@ -32,17 +32,17 @@ void main() {
     float facing = clamp(dot(viewNormal, -normalize(viewPos)), 0.0, 1.0);
     float shade = clamp(0.55 * axisShade + 0.45 * facing, 0.0, 1.0);
 
-    vec3 warm = vec3(1.0, 0.84, 0.42);
-    vec3 hot  = vec3(1.0, 0.99, 0.92);
-    vec3 col = mix(warm, hot, shade);
+    vec3 warm = vec3(1.0, 0.74, 0.28);
+    vec3 hot  = vec3(1.0, 0.99, 0.90);
+    vec3 col = mix(warm, hot, pow(shade, 0.85));
 
-    float edge = smoothstep(0.84, 1.0, max(abs(uv.x), abs(uv.y)));
-    col = mix(col, vec3(1.0, 0.96, 0.80), edge * 0.35);
+    float edge = smoothstep(0.80, 1.0, max(abs(uv.x), abs(uv.y)));
+    col = mix(col, vec3(1.0, 0.90, 0.56), edge * 0.45);
 
     float visibility = ColorModulator.x * ColorModulator.z * ColorModulator.w;
     if (visibility <= 0.001) {
         discard;
     }
-    float intensity = mix(0.75, 1.0, shade) * ColorModulator.y;
+    float intensity = mix(0.72, 1.08, shade) * ColorModulator.y;
     fragColor = vec4(col * intensity, visibility);
 }

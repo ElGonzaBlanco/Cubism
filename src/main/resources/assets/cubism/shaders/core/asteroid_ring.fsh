@@ -61,10 +61,12 @@ void main() {
 
     vec3 sunDir = normalize(ModelOffset);
     vec3 viewDir = normalize(cam - ringPosition);
-    float scatter = 0.78 + 0.32 * pow(max(dot(-viewDir, sunDir), 0.0), 3.0);
+    float forward = pow(max(dot(-viewDir, sunDir), 0.0), 3.0);
     float shadow = planetShadow(ringPosition, sunDir);
 
-    vec3 litCol = baseCol * scatter * mix(0.14, 1.10, shadow);
+    vec3 sunTint = mix(vec3(1.10, 1.00, 0.85), vec3(1.32, 1.08, 0.70), forward);
+    vec3 shadowTint = vec3(0.10, 0.14, 0.22);
+    vec3 litCol = baseCol * mix(shadowTint, sunTint * (0.96 + 0.42 * forward), shadow);
     float alpha = clamp(avgAlpha * ColorModulator.a * nearFade, 0.0, 1.0);
     fragColor = vec4(litCol, alpha);
 }

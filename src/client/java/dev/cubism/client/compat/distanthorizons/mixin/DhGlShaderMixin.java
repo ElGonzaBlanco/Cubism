@@ -63,12 +63,18 @@ public abstract class DhGlShaderMixin {
 		    }
 		    if (uCubismSpace != 0) {
 		        vec3 sunDir = normalize(uCubismSpaceSun);
+		        vec3 viewDir = normalize(-vertexWorldPos);
 		        vec3 n = cubismSpaceNormal(vNormalIndex);
 		        float ndotl = dot(n, sunDir);
 		        float direct = max(ndotl, 0.0);
 		        float wrap = clamp(ndotl * 0.5 + 0.5, 0.0, 1.0);
 		        float shadow = cubismSpacePlanetShadow(vertexWorldPos + uCubismCamPos, sunDir);
-		        vec3 spaceLit = fragColor.rgb * (0.14 + 0.14 * wrap + 0.95 * direct * shadow);
+		        float fresnel = pow(1.0 - clamp(dot(n, viewDir), 0.0, 1.0), 2.8);
+		        float sunRimGate = 0.65 * smoothstep(-0.35, 0.45, ndotl) + 0.35 * pow(max(dot(-viewDir, sunDir), 0.0), 2.5);
+		        vec3 spaceLight = vec3(0.11, 0.14, 0.22) * (0.90 + 0.30 * wrap)
+		            + vec3(1.42, 1.28, 1.04) * (1.02 * direct * shadow)
+		            + vec3(1.10, 0.86, 0.48) * (fresnel * sunRimGate * shadow * 0.36);
+		        vec3 spaceLit = fragColor.rgb * spaceLight;
 		        fragColor.rgb = max(spaceLit, fragColor.rgb * vCubismBlockLight);
 		    }
 		}""";
