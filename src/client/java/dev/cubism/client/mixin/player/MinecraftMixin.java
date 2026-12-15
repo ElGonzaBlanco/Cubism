@@ -33,4 +33,11 @@ public abstract class MinecraftMixin {
 	private void cubism$traceFrame(boolean renderLevel, CallbackInfo ci) {
 		LoadTraceClient.frame((Minecraft) (Object) this);
 	}
+
+	@Inject(method = "setScreen", at = @At("HEAD"), cancellable = true)
+	private void cubism$suppressOrbitalLoadingScreen(net.minecraft.client.gui.screens.Screen screen, CallbackInfo ci) {
+		if (dev.cubism.client.SeamlessSpaceTransition.active() && screen instanceof net.minecraft.client.gui.screens.ReceivingLevelScreen) {
+			ci.cancel();
+		}
+	}
 }

@@ -48,6 +48,7 @@ public final class CubeNetworking {
 	public static Consumer<SpaceGhostPosePayload> spaceGhostPoseHandler = p -> {};
 	public static Consumer<SpaceGhostRemovePayload> spaceGhostRemoveHandler = p -> {};
 	public static Consumer<ShipWaypointPayload> shipWaypointHandler = p -> {};
+	public static Consumer<SeamlessTransitionPayload> seamlessTransitionHandler = p -> {};
 
 	private CubeNetworking() {}
 
@@ -254,6 +255,20 @@ public final class CubeNetworking {
 		}
 	}
 
+	/** Tells the client to suppress {@code ReceivingLevelScreen} during an orbital dimension transition. */
+	public record SeamlessTransitionPayload(boolean active) implements CustomPacketPayload {
+		public static final Type<SeamlessTransitionPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(CubismMod.MOD_ID, "seamless_transition"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, SeamlessTransitionPayload> CODEC = StreamCodec.composite(
+			ByteBufCodecs.BOOL, SeamlessTransitionPayload::active,
+			SeamlessTransitionPayload::new
+		);
+
+		@Override
+		public Type<SeamlessTransitionPayload> type() {
+			return TYPE;
+		}
+	}
+
 	private record PendingMovingBlock(ServerLevel level, MovingBlockPayload payload) {}
 
 	private static final List<PendingMovingBlock> PENDING_MOVING_BLOCKS = new ArrayList<>();
@@ -281,6 +296,13 @@ public final class CubeNetworking {
 			registrar.playToClient(SpaceGhostPosePayload.TYPE, SpaceGhostPosePayload.CODEC, (payload, context) -> spaceGhostPoseHandler.accept(payload));
 			registrar.playToClient(SpaceGhostRemovePayload.TYPE, SpaceGhostRemovePayload.CODEC, (payload, context) -> spaceGhostRemoveHandler.accept(payload));
 			registrar.playToClient(ShipWaypointPayload.TYPE, ShipWaypointPayload.CODEC, (payload, context) -> shipWaypointHandler.accept(payload));
+			registrar.playToClient(SeamlessTransitionPayload.TYPE, SeamlessTransitionPayload.CODEC, (payload, context) -> seamlessTransitionHandler.accept(payload));
+		});
+
+		NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerChangedDimensionEvent event) -> {
+			if (event.getEntity() instanceof ServerPlayer player) {
+				PacketDistributor.sendToPlayer(player, new SeamlessTransitionPayload(false));
+			}
 		});
 
 		NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> {

@@ -68,6 +68,7 @@ public final class SpaceTransition {
 					SeamLayout dstLayout = dst == null ? null : SeamLayout.of(dst);
 					if (dst != null && dstLayout != null) {
 						Vec3 targetPos = localSpaceOrigin(dstLayout).add(offset);
+						net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player, new dev.cubism.network.CubeNetworking.SeamlessTransitionPayload(true));
 						teleportEntity(player, dst, targetPos, player.getDeltaMovement(), now);
 					}
 				}
@@ -101,6 +102,7 @@ public final class SpaceTransition {
 			Vec3 offset = layout.cubeOffset(SeamLayout.SPACE, player.getX(), player.getY(), player.getZ());
 			if (offset.length() >= planet.exitRadius()) {
 				Vec3 targetPos = planet.center().add(offset);
+				net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player, new dev.cubism.network.CubeNetworking.SeamlessTransitionPayload(true));
 				teleportEntity(player, spaceLevel, targetPos, player.getDeltaMovement(), now);
 			}
 		}

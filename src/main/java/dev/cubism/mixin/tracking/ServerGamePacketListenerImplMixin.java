@@ -47,34 +47,68 @@ public abstract class ServerGamePacketListenerImplMixin {
 			value = "INVOKE",
 			target = "Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/server/level/ServerLevel;)V",
 			shift = At.Shift.AFTER
-		)
+		),
+		cancellable = true
 	)
 	private void cubism$followClientCrossing(ServerboundMovePlayerPacket packet, CallbackInfo ci) {
-		SeamLayout layout = SeamLayout.of(this.player.level());
-		if (layout == null || this.player.isPassenger() || !packet.hasPosition()) {
+		if (!packet.hasPosition()) {
 			return;
 		}
+		SeamLayout layout = SeamLayout.of(this.player.level());
 		double requestedX = packet.getX(this.player.getX());
 		double requestedY = packet.getY(this.player.getY());
 		double requestedZ = packet.getZ(this.player.getZ());
-		int face = SeamInteraction.regionFace(layout, this.player.getX(), this.player.getZ());
-		int toFace = SeamInteraction.regionFace(layout, requestedX, requestedZ);
-		if (face < 0 || toFace < 0 || face == toFace) {
-			return;
+		if (layout != null && !this.player.isPassenger()) {
+			int face = SeamInteraction.regionFace(layout, this.player.getX(), this.player.getZ());
+			int toFace = SeamInteraction.regionFace(layout, requestedX, requestedZ);
+			if (face >= 0 && toFace >= 0 && face != toFace) {
+				SeamCrossing.Turned turned = SeamCrossing.turned(layout, this.player, toFace);
+				if (turned.position().distanceToSqr(requestedX, requestedY, requestedZ) <= MAX_CROSSING_MOVE * MAX_CROSSING_MOVE) {
+					if (toFace == SeamLayout.SPACE) {
+						((GravityEntityAccess) this.player).cubism$setSpaceFace(face);
+					}
+					Vec3 position = turned.position();
+					this.player.absMoveTo(position.x, position.y, position.z, turned.yRot(), turned.xRot());
+					this.player.setDeltaMovement(turned.velocity());
+					this.firstGoodX = this.lastGoodX = position.x;
+					this.firstGoodY = this.lastGoodY = position.y;
+					this.firstGoodZ = this.lastGoodZ = position.z;
+					return;
+				}
+			}
 		}
-		SeamCrossing.Turned turned = SeamCrossing.turned(layout, this.player, toFace);
-		if (turned.position().distanceToSqr(requestedX, requestedY, requestedZ) > MAX_CROSSING_MOVE * MAX_CROSSING_MOVE) {
-			return;
+		// Reject stale cross-dimension packets (e.g. SPACE_X = -10_000_000 arriving in cubism:space)
+		// before vanilla calls player.move(...) and sweeps hundreds of thousands of chunks.
+		// Never run for passengers (vanilla skips player.move for passengers, and seated plot coords differ from world coords).
+		if (!this.player.isPassenger()) {
+			double dx = requestedX - this.player.getX();
+			double dy = requestedY - this.player.getY();
+			double dz = requestedZ - this.player.getZ();
+			if (dx * dx + dy * dy + dz * dz > 1024.0 * 1024.0) {
+				((ServerGamePacketListenerImpl) (Object) this).teleport(
+					this.player.getX(), this.player.getY(), this.player.getZ(), 0.0F, 0.0F,
+					java.util.EnumSet.of(net.minecraft.world.entity.RelativeMovement.X_ROT, net.minecraft.world.entity.RelativeMovement.Y_ROT)
+				);
+				ci.cancel();
+			}
 		}
-		if (toFace == SeamLayout.SPACE) {
-			((GravityEntityAccess) this.player).cubism$setSpaceFace(face);
+	}
+
+	/** Ignores stale shift-dismount input packets during the brief orbital dimension-transfer cooldown. */
+	@Inject(
+		method = "handlePlayerInput",
+		at = @At(
+			value = "INVOKE",
+			target = "Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/server/level/ServerLevel;)V",
+			shift = At.Shift.AFTER
+		),
+		cancellable = true
+	)
+	private void cubism$guardOrbitalDismount(net.minecraft.network.protocol.game.ServerboundPlayerInputPacket packet, CallbackInfo ci) {
+		if (packet.isShiftKeyDown() && this.player.isPassenger()
+			&& dev.cubism.space.SpaceTransition.isOnCooldown(this.player.getUUID(), this.player.level().getGameTime())) {
+			ci.cancel();
 		}
-		Vec3 position = turned.position();
-		this.player.absMoveTo(position.x, position.y, position.z, turned.yRot(), turned.xRot());
-		this.player.setDeltaMovement(turned.velocity());
-		this.firstGoodX = this.lastGoodX = position.x;
-		this.firstGoodY = this.lastGoodY = position.y;
-		this.firstGoodZ = this.lastGoodZ = position.z;
 	}
 
 	@Shadow private double vehicleFirstGoodX;

@@ -181,6 +181,15 @@ public class CubismClient {
 							ClientConfig.voxyOnly = IntegerArgumentType.getInteger(context, "face");
 							return 1;
 						}))));
+				if (SeamClient.SABLE) {
+					event.getDispatcher().register(
+						Commands.literal("cubereentry")
+							.then(Commands.literal("off").executes(ctx -> { dev.cubism.client.compat.sable.SableOrbitVfx.debugMode = 0; return 1; }))
+							.then(Commands.literal("plasma").executes(ctx -> { dev.cubism.client.compat.sable.SableOrbitVfx.debugMode = 1; return 1; }))
+							.then(Commands.literal("cone").executes(ctx -> { dev.cubism.client.compat.sable.SableOrbitVfx.debugMode = 2; return 1; }))
+							.then(Commands.literal("both").executes(ctx -> { dev.cubism.client.compat.sable.SableOrbitVfx.debugMode = 3; return 1; }))
+					);
+				}
 			}
 		});
 
@@ -221,8 +230,17 @@ public class CubismClient {
 			CubeNetworking.spaceGhostPoseHandler = dev.cubism.client.compat.sable.SpaceGhostSubLevels::handlePose;
 			CubeNetworking.spaceGhostRemoveHandler = dev.cubism.client.compat.sable.SpaceGhostSubLevels::handleRemove;
 			NeoForge.EVENT_BUS.addListener(dev.cubism.client.compat.sable.SpaceGhostSubLevels::onRenderStage);
+			NeoForge.EVENT_BUS.addListener(dev.cubism.client.compat.sable.SableOrbitVfx::onClientTick);
+			NeoForge.EVENT_BUS.addListener(dev.cubism.client.compat.sable.SableOrbitVfx::onRenderStage);
 		}
 		CubeNetworking.shipWaypointHandler = dev.cubism.client.render.ShipWaypointHud::setWaypoint;
+		CubeNetworking.seamlessTransitionHandler = payload -> {
+			if (payload.active()) {
+				SeamlessSpaceTransition.begin();
+			} else {
+				SeamlessSpaceTransition.end();
+			}
+		};
 		NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
 			dev.cubism.client.render.ShipWaypointHud.clear();
 		});
@@ -251,13 +269,17 @@ public class CubismClient {
 				SeamRenderer.clear();
 				SeamClient.layout = SeamLayout.of(level);
 				PlanetView.ensurePlaceholderTexture();
-				if (SeamClient.SABLE && !dev.cubism.space.PlanetRegistry.isSpace(level)) {
-					dev.cubism.client.compat.sable.SpaceGhostSubLevels.clear();
+				if (SeamClient.SABLE) {
+					dev.cubism.client.compat.sable.SableOrbitVfx.clear();
+					if (!dev.cubism.space.PlanetRegistry.isSpace(level)) {
+						dev.cubism.client.compat.sable.SpaceGhostSubLevels.clear();
+					}
 				}
 			}
 		});
 
 		NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> {
+			SeamlessSpaceTransition.tick();
 			Minecraft client = Minecraft.getInstance();
 			if (!client.isPaused() && client.player != null && client.level != null
 				&& client.player.tickCount % 100 == 0
@@ -288,6 +310,10 @@ public class CubismClient {
 			dev.cubism.client.render.FaceLightmaps.close();
 			dev.cubism.client.render.CubeClouds.close();
 			CubeSky.close();
+			SeamlessSpaceTransition.clear();
+			if (SeamClient.SABLE) {
+				dev.cubism.client.compat.sable.SableOrbitVfx.close();
+			}
 		});
 	}
 }

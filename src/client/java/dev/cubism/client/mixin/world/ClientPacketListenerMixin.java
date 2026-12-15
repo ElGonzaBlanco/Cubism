@@ -43,6 +43,14 @@ public abstract class ClientPacketListenerMixin {
 		LoadTrace.event("client: login packet handled");
 	}
 
+	@Inject(method = "handleRespawn", at = @At(value = "INVOKE", target = "Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/util/thread/BlockableEventLoop;)V", shift = At.Shift.AFTER))
+	private void cubism$detectOrbitalSwap(net.minecraft.network.protocol.game.ClientboundRespawnPacket packet, CallbackInfo ci) {
+		Minecraft mc = Minecraft.getInstance();
+		if (mc.level != null && dev.cubism.client.SeamlessSpaceTransition.isOrbitalSwap(mc.level.dimension(), packet.commonPlayerSpawnInfo().dimension())) {
+			dev.cubism.client.SeamlessSpaceTransition.begin();
+		}
+	}
+
 	/** Vanilla runs the handler again on the main thread. The first run, on the network thread, does not reach the end. */
 	@Inject(method = "handleLevelChunkWithLight", at = @At("TAIL"))
 	private void cubism$countChunk(CallbackInfo ci) {

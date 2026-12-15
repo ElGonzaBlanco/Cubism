@@ -42,8 +42,8 @@ public final class ClientConfig {
 	/** Whether Sable contraptions render atmospheric reentry/ascent plasma and Mach 1 vapor cones. */
 	public static final boolean reentryEffects = Boolean.parseBoolean(PROPERTIES.getProperty("reentryEffects", "true"));
 
-	/** Whether orbital transitions between a planet and cubism:space suppress the dimension loading screen (off by default to prevent stale cross-dimension movement packets). */
-	public static final boolean seamlessSpaceTransition = Boolean.parseBoolean(PROPERTIES.getProperty("seamlessSpaceTransition", "false"));
+	/** Whether orbital transitions between a planet and cubism:space suppress the dimension loading screen. */
+	public static final boolean seamlessSpaceTransition = Boolean.parseBoolean(PROPERTIES.getProperty("seamlessSpaceTransition", "true"));
 
 	/**
 	 * Whether the camera on the ground turns with the ground over a rounded edge. Off, the camera stays upright on the

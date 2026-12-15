@@ -422,7 +422,8 @@ public final class SeamSubLevels {
 	private record StandingCrew(Entity entity, Vec3 dstPos, Vec3 velocity, @Nullable ServerSubLevel anchorSub, @Nullable Vector3d localPos) {}
 
 	private record PendingMount(
-		ServerLevel level, UUID playerId, UUID rootId, @Nullable UUID subId, @Nullable Vector3d localPos, int ticksLeft
+		ServerLevel level, UUID playerId, UUID rootId, @Nullable UUID subId, @Nullable Vector3d localPos,
+		net.minecraft.world.entity.@Nullable EntityType<?> rootType, @Nullable Vec3 seatPos, @Nullable Vec3 rootPlotPos, int ticksLeft
 	) {}
 
 	private record PendingStandingSync(ServerLevel level, UUID playerId, UUID subId, Vector3d localPos, int ticksLeft) {}
@@ -487,12 +488,35 @@ public final class SeamSubLevels {
 				continue;
 			}
 			if (root == null || root.isRemoved()) {
-				LOGGER.warn("PendingMount: root {} missing/removed in {}, falling back to standing sync for {}", pm.rootId, level.dimension().location(), sp.getScoreboardName());
-				if (pm.subId != null && pm.localPos != null) {
-					PENDING_STANDING.add(new PendingStandingSync(level, pm.playerId, pm.subId, pm.localPos, 40));
+				Entity recreated = null;
+				if (pm.rootType != null && pm.seatPos != null) {
+					ChunkPos seatChunk = new ChunkPos(BlockPos.containing(pm.seatPos));
+					level.getChunkSource().addRegionTicket(CubismMod.SEAM_TICKET, seatChunk, 0, seatChunk);
+					level.getChunk(seatChunk.x, seatChunk.z);
+					recreated = pm.rootType.create(level);
+					if (recreated != null) {
+						recreated.moveTo(pm.seatPos.x, pm.seatPos.y, pm.seatPos.z, sp.getYRot(), 0.0F);
+						if (pm.rootPlotPos != null && recreated instanceof EntityStickExtension stick) {
+							stick.sable$setPlotPosition(pm.rootPlotPos);
+						}
+						if (level.addFreshEntity(recreated)) {
+							LOGGER.warn("PendingMount: root {} missing/removed in {}, recreated seat {} for {}", pm.rootId, level.dimension().location(), recreated.getUUID(), sp.getScoreboardName());
+							root = recreated;
+							pm = new PendingMount(level, pm.playerId, recreated.getUUID(), pm.subId, pm.localPos, pm.rootType, pm.seatPos, pm.rootPlotPos, Math.max(pm.ticksLeft, 20));
+							PENDING_MOUNTS.set(i, pm);
+						} else {
+							recreated = null;
+						}
+					}
 				}
-				PENDING_MOUNTS.remove(i);
-				continue;
+				if (recreated == null) {
+					LOGGER.warn("PendingMount: root {} missing/removed in {}, falling back to standing sync for {}", pm.rootId, level.dimension().location(), sp.getScoreboardName());
+					if (pm.subId != null && pm.localPos != null) {
+						PENDING_STANDING.add(new PendingStandingSync(level, pm.playerId, pm.subId, pm.localPos, 60));
+					}
+					PENDING_MOUNTS.remove(i);
+					continue;
+				}
 			}
 			sp.fallDistance = 0.0F;
 			if (pm.ticksLeft > 0) {
@@ -507,7 +531,7 @@ public final class SeamSubLevels {
 					sp.startRiding(root, true);
 				}
 				sp.connection.send(new ClientboundSetPassengersPacket(root));
-				PENDING_MOUNTS.set(i, new PendingMount(level, pm.playerId, pm.rootId, pm.subId, pm.localPos, pm.ticksLeft - 1));
+				PENDING_MOUNTS.set(i, new PendingMount(level, pm.playerId, pm.rootId, pm.subId, pm.localPos, pm.rootType, pm.seatPos, pm.rootPlotPos, pm.ticksLeft - 1));
 				continue;
 			}
 			if (sp.getVehicle() != root) {
@@ -659,8 +683,13 @@ public final class SeamSubLevels {
 			group.size(), srcLevel.dimension().location(), dstLevel.dimension().location(), srcOrigin, dstOrigin
 		);
 
-		// Clear any stale duplicate UUID in destination and verify target plot slots are free before loading.
+		// Clear any stale duplicate UUID in destination and verify target plot slots & source volumes before moving anyone.
 		for (SubLevelSnapshot snap : snapshots) {
+			if (snap.oldSub.getPlot().getBoundingBox().volume() <= 0) {
+				LOGGER.error("Source sublevel {} has empty bounds; aborting transfer", snap.data.uuid());
+				SpaceTransition.markCooldown(snap.oldSub.getUniqueId(), now);
+				return;
+			}
 			dev.ryanhcode.sable.sublevel.SubLevel existing = dstContainer.getSubLevel(snap.data.uuid());
 			if (existing != null) {
 				dstContainer.removeSubLevel(existing, SubLevelRemovalReason.REMOVED);
@@ -679,6 +708,32 @@ public final class SeamSubLevels {
 			}
 		}
 
+		// 1. Signal seamless transition & teleport transferring players into dstLevel FIRST (Create-Cosmonautics order)
+		//    so they are already in dstLevel before new sublevels & seats spawn and before old sublevels are removed.
+		Map<StandingCrew, ServerPlayer> movedStandingPlayers = new IdentityHashMap<>();
+		for (StandingCrew crew : standing) {
+			if (crew.entity instanceof ServerPlayer sp && !sp.isRemoved()) {
+				net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(sp, new CubeNetworking.SeamlessTransitionPayload(true));
+				Entity moved = SpaceTransition.teleportEntity(sp, dstLevel, crew.dstPos, crew.velocity, dstNow);
+				if (moved instanceof ServerPlayer movedSp) {
+					movedStandingPlayers.put(crew, movedSp);
+				}
+			}
+		}
+		Map<SeatedCrew, ServerPlayer> movedSeatedPlayers = new IdentityHashMap<>();
+		for (SeatedCrew crew : seated) {
+			ServerPlayer sp = crew.player;
+			if (!sp.isRemoved()) {
+				net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(sp, new CubeNetworking.SeamlessTransitionPayload(true));
+				sp.stopRiding();
+				Entity moved = SpaceTransition.teleportEntity(sp, dstLevel, dstOrigin.add(crew.playerOffset), crew.velocity, dstNow);
+				if (moved instanceof ServerPlayer movedSp) {
+					movedSeatedPlayers.put(crew, movedSp);
+				}
+			}
+		}
+
+		// 2. Load destination sublevels and constraints now that transferring players are already in dstLevel.
 		Map<ServerSubLevel, ServerSubLevel> remapped = new IdentityHashMap<>();
 		List<ServerSubLevel> created = new ArrayList<>(snapshots.size());
 		for (SubLevelSnapshot snap : snapshots) {
@@ -728,7 +783,7 @@ public final class SeamSubLevels {
 			}
 		}
 
-		// 1. Teleport non-player standing entities and seated root vehicles (e.g. SeatEntity) before removing source sublevels.
+		// 3. Teleport non-player standing entities and seated root vehicles (e.g. SeatEntity) into dstLevel.
 		for (StandingCrew crew : standing) {
 			if (!(crew.entity instanceof ServerPlayer) && !crew.entity.isRemoved()) {
 				Vec3 savedPlotPos = crew.entity instanceof EntityStickExtension stick ? stick.sable$getPlotPosition() : null;
@@ -745,58 +800,75 @@ public final class SeamSubLevels {
 		}
 
 		Map<Entity, Entity> movedVehicles = new IdentityHashMap<>();
+		Map<Entity, Vec3> vehiclePlotPositions = new IdentityHashMap<>();
 		for (SeatedCrew crew : seated) {
 			Entity root = crew.rootVehicle;
 			if (!movedVehicles.containsKey(root) && !root.isRemoved()) {
+				Vec3 savedRootPlot = root instanceof EntityStickExtension stick ? stick.sable$getPlotPosition() : null;
+				ChunkPos seatChunk = new ChunkPos(BlockPos.containing(crew.vehicleDstPos));
+				dstLevel.getChunkSource().addRegionTicket(CubismMod.SEAM_TICKET, seatChunk, 0, seatChunk);
+				dstLevel.getChunk(seatChunk.x, seatChunk.z);
+				root.unRide();
 				Entity movedRoot = SpaceTransition.teleportEntity(root, dstLevel, crew.vehicleDstPos, crew.velocity, dstNow);
+				if (savedRootPlot != null && movedRoot instanceof EntityStickExtension movedStick) {
+					movedStick.sable$setPlotPosition(savedRootPlot);
+				}
 				movedVehicles.put(root, movedRoot);
+				if (savedRootPlot != null) {
+					vehiclePlotPositions.put(root, savedRootPlot);
+				}
 			}
 		}
 
-		// 2. Remove source sublevels while players are still in srcLevel so stop-tracking packets hit the right level.
+		// 4. Strip transferred players from oldSub tracking BEFORE removing oldSub, because Sable's serverWidePlayerSink
+		//    sends ClientboundStopTrackingSubLevelPacket globally by UUID without checking player dimension; otherwise
+		//    StopTracking(plot) from srcLevel arrives after StartTracking(plot) in dstLevel and deletes the new ClientSubLevel.
+		Set<UUID> transferredPlayerIds = new java.util.HashSet<>();
+		for (ServerPlayer sp : movedStandingPlayers.values()) {
+			transferredPlayerIds.add(sp.getUUID());
+		}
+		for (ServerPlayer sp : movedSeatedPlayers.values()) {
+			transferredPlayerIds.add(sp.getUUID());
+		}
 		for (ServerSubLevel sub : group) {
+			sub.getTrackingPlayers().removeAll(transferredPlayerIds);
 			srcContainer.getHoldingChunkMap().queueDeletion(sub);
 			srcContainer.removeSubLevel(sub, SubLevelRemovalReason.REMOVED);
 		}
 		srcContainer.getHoldingChunkMap().processChanges();
 
-		// 3. Teleport standing and seated players, deferring seat mounting by 2 ticks so ChunkMap syncs SeatEntity first.
+		// 5. NOW sync new sublevels to the players in dstLevel, after oldSub removal is completely done.
+		dstContainer.trackingSystem().tick(dstContainer);
+
+		// 6. Immediately mount seated players onto their warped seats & queue standing/mount sync safety nets.
 		for (StandingCrew crew : standing) {
-			if (crew.entity instanceof ServerPlayer sp && !sp.isRemoved()) {
+			ServerPlayer movedPlayer = movedStandingPlayers.get(crew);
+			if (movedPlayer != null && !movedPlayer.isRemoved()) {
 				ServerSubLevel dstSub = crew.anchorSub != null ? remapped.get(crew.anchorSub) : null;
-				Vec3 vel = crew.velocity;
 				if (dstSub != null) {
 					Vector3d lin = dstPipeline.getLinearVelocity(dstSub, new Vector3d());
-					vel = new Vec3(lin.x / 20.0, lin.y / 20.0, lin.z / 20.0);
-				}
-				Entity movedPlayer = SpaceTransition.teleportEntity(sp, dstLevel, crew.dstPos, vel, dstNow);
-				if (dstSub != null && crew.localPos != null) {
-					PENDING_STANDING.add(new PendingStandingSync(dstLevel, movedPlayer.getUUID(), dstSub.getUniqueId(), crew.localPos, 30));
+					movedPlayer.setDeltaMovement(lin.x / 20.0, lin.y / 20.0, lin.z / 20.0);
+					if (crew.localPos != null) {
+						PENDING_STANDING.add(new PendingStandingSync(dstLevel, movedPlayer.getUUID(), dstSub.getUniqueId(), crew.localPos, 40));
+					}
 				}
 			}
 		}
 		for (SeatedCrew crew : seated) {
 			Entity movedRoot = movedVehicles.get(crew.rootVehicle);
-			Entity movedPlayer = crew.player;
-			if (movedPlayer.level() != dstLevel) {
-				movedPlayer = SpaceTransition.teleportEntity(crew.player, dstLevel, dstOrigin.add(crew.playerOffset), crew.velocity, dstNow);
-			} else {
-				SpaceTransition.markCooldown(movedPlayer.getUUID(), dstNow);
-				movedPlayer.fallDistance = 0.0F;
-			}
-			if (movedRoot != null && !movedRoot.isRemoved() && movedPlayer != movedRoot) {
+			ServerPlayer movedPlayer = movedSeatedPlayers.get(crew);
+			if (movedPlayer != null && !movedPlayer.isRemoved() && movedRoot != null && !movedRoot.isRemoved() && movedPlayer != movedRoot) {
 				ServerSubLevel dstSub = remapped.get(crew.anchorSub);
 				UUID dstSubId = dstSub != null ? dstSub.getUniqueId() : null;
-				if (movedPlayer.getVehicle() != movedRoot && movedPlayer instanceof ServerPlayer sp) {
-					if (!movedRoot.getPassengers().isEmpty()) {
-						movedRoot.ejectPassengers();
-					}
-					sp.startRiding(movedRoot, true);
+				if (!movedRoot.getPassengers().isEmpty()) {
+					movedRoot.ejectPassengers();
 				}
-				if (movedPlayer instanceof ServerPlayer sp) {
-					sp.connection.send(new ClientboundSetPassengersPacket(movedRoot));
-				}
-				PENDING_MOUNTS.add(new PendingMount(dstLevel, movedPlayer.getUUID(), movedRoot.getUUID(), dstSubId, crew.localPos, 5));
+				movedPlayer.startRiding(movedRoot, true);
+				movedPlayer.connection.send(new ClientboundSetPassengersPacket(movedRoot));
+				PENDING_MOUNTS.add(new PendingMount(
+					dstLevel, movedPlayer.getUUID(), movedRoot.getUUID(), dstSubId, crew.localPos,
+					movedRoot.getType(), crew.vehicleDstPos, vehiclePlotPositions.get(crew.rootVehicle), 60
+				));
 			}
 		}
 
