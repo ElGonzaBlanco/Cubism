@@ -7,9 +7,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.chunk.status.ChunkStatus;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -31,7 +29,7 @@ public abstract class LevelAcceleratorMixin {
 	@Unique private final BlockPos.MutableBlockPos cubism$mpos = new BlockPos.MutableBlockPos();
 	@Unique private int cubism$cachedCx = Integer.MIN_VALUE;
 	@Unique private int cubism$cachedCz = Integer.MIN_VALUE;
-	@Unique private ChunkAccess cubism$cachedChunk;
+	@Unique private LevelChunk cubism$cachedChunk;
 
 	@Inject(method = "clearCache", at = @At("HEAD"))
 	private void cubism$clearOwnerCache(org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
@@ -70,7 +68,8 @@ public abstract class LevelAcceleratorMixin {
 		if (cx != this.cubism$cachedCx || cz != this.cubism$cachedCz) {
 			this.cubism$cachedCx = cx;
 			this.cubism$cachedCz = cz;
-			this.cubism$cachedChunk = this.level.getChunk(cx, cz, ChunkStatus.FULL, false);
+			// Non-blocking lookup: getChunk(..., FULL, false) still stalls in managedBlock under C2ME.
+			this.cubism$cachedChunk = this.level.getChunkSource().getChunkNow(cx, cz);
 		}
 		BlockState ownerState = this.cubism$cachedChunk != null
 			? this.cubism$cachedChunk.getBlockState(this.cubism$mpos.set(owner[0], owner[1], owner[2]))

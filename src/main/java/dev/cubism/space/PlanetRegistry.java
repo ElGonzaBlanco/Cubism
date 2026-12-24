@@ -38,6 +38,7 @@ public final class PlanetRegistry {
 	public static final double HYSTERESIS_BAND = 50.0;
 	public static final double MIN_EXIT_RADIUS = 420.0;
 	public static final double EXOSPHERE_EXIT_MARGIN = 50.0;
+	public static final double EXIT_RADIUS_SCALE = 1.4;
 
 	public enum PlanetHazard implements StringRepresentable {
 		NONE("none"),
@@ -174,7 +175,7 @@ public final class PlanetRegistry {
 		for (Map.Entry<ResourceKey<Level>, SeamLayout> e : SeamLayout.serverLevels().entrySet()) {
 			ResourceKey<Level> dim = e.getKey();
 			SeamLayout layout = e.getValue();
-			double exitRadius = Math.max(MIN_EXIT_RADIUS, layout.gravity.exosphereRadius() + EXOSPHERE_EXIT_MARGIN);
+			double exitRadius = Math.max(MIN_EXIT_RADIUS, layout.gravity.exosphereRadius() + EXOSPHERE_EXIT_MARGIN) * EXIT_RADIUS_SCALE;
 			double entryRadius = exitRadius - HYSTERESIS_BAND;
 			int diameterChunks = Math.max(7, (layout.radius * 2) / 16);
 			int deepslateDepth = layout.deepslateDepth;

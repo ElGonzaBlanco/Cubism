@@ -153,9 +153,41 @@ public final class SeamSubLevels {
 
 	private SeamSubLevels() {}
 
+	private static void prewarmBoxChunks(ServerLevel targetLevel, Vec3 center, double pad) {
+		int minCx = Mth.floor(center.x - pad) >> 4;
+		int maxCx = Mth.floor(center.x + pad) >> 4;
+		int minCz = Mth.floor(center.z - pad) >> 4;
+		int maxCz = Mth.floor(center.z + pad) >> 4;
+		for (int cx = minCx; cx <= maxCx; cx++) {
+			for (int cz = minCz; cz <= maxCz; cz++) {
+				ChunkPos cp = new ChunkPos(cx, cz);
+				targetLevel.getChunkSource().addRegionTicket(CubismMod.SEAM_TICKET, cp, 0, cp);
+			}
+		}
+	}
+
 	private static void prewarmTargetFace(ServerLevel level, SeamLayout layout, ServerSubLevel subLevel, int region, Vec3 pos) {
-		if (region >= SeamLayout.FACES.length || level.getGameTime() % 10L != 0L
-			|| layout.pastWedge(region, pos.x, pos.y, pos.z) <= -PREWARM_LEAD) {
+		if (level.getGameTime() % 10L != 0L) {
+			return;
+		}
+		if (layout.hasSpace()) {
+			Vec3 p = layout.cubeOffset(region, pos.x, pos.y, pos.z);
+			double levelDist = Math.max(Math.abs(p.x), Math.max(Math.abs(p.y), Math.abs(p.z)));
+			if (region < SeamLayout.FACES.length) {
+				if (levelDist > layout.stratosphereTop() - 24.0 || Math.max(Math.abs(p.x), Math.abs(p.z)) > layout.sideSpaceLevel() - 48.0) {
+					Vec3 dst = SeamInteraction.move(layout.motion(region, SeamLayout.SPACE), pos);
+					prewarmBoxChunks(level, dst, 24.0);
+				}
+			} else if (region == SeamLayout.SPACE) {
+				if (levelDist < layout.stratosphereTop() + 56.0) {
+					int target = layout.ownerFace(Mth.floor(p.x), Mth.floor(p.y) + layout.centerY, Mth.floor(p.z));
+					Vec3 dst = SeamInteraction.move(layout.motion(SeamLayout.SPACE, target), pos);
+					prewarmBoxChunks(level, dst, 24.0);
+				}
+				return;
+			}
+		}
+		if (region >= SeamLayout.FACES.length || layout.pastWedge(region, pos.x, pos.y, pos.z) <= -PREWARM_LEAD) {
 			return;
 		}
 		double lx = pos.x - layout.offsetX(region) - 0.5;
@@ -198,11 +230,20 @@ public final class SeamSubLevels {
 				}
 				Vec3 anchorPos = groupAnchor(group);
 				PlanetRegistry.PlanetEntry closest = PlanetRegistry.closest(anchorPos.x, anchorPos.y, anchorPos.z, false);
-				if (closest != null && anchorPos.distanceTo(closest.center()) <= closest.entryRadius()) {
-					ServerLevel dst = level.getServer().getLevel(closest.dimension());
-					SeamLayout dstLayout = dst == null ? null : SeamLayout.of(dst);
-					if (dst != null && dstLayout != null) {
-						transferAssemblyToDimension(level, container, pipeline, dst, group, closest.center(), SpaceTransition.localSpaceOrigin(dstLayout));
+				if (closest != null) {
+					double dist = anchorPos.distanceTo(closest.center());
+					if (dist <= closest.entryRadius()) {
+						ServerLevel dst = level.getServer().getLevel(closest.dimension());
+						SeamLayout dstLayout = dst == null ? null : SeamLayout.of(dst);
+						if (dst != null && dstLayout != null) {
+							transferAssemblyToDimension(level, container, pipeline, dst, group, closest.center(), SpaceTransition.localSpaceOrigin(dstLayout));
+						}
+					} else if (now % 10L == 0L && dist <= closest.entryRadius() + 96.0) {
+						ServerLevel dst = level.getServer().getLevel(closest.dimension());
+						SeamLayout dstLayout = dst == null ? null : SeamLayout.of(dst);
+						if (dst != null && dstLayout != null) {
+							prewarmBoxChunks(dst, SpaceTransition.localSpaceOrigin(dstLayout).add(anchorPos.subtract(closest.center())), 24.0);
+						}
 					}
 				}
 			}
@@ -224,9 +265,13 @@ public final class SeamSubLevels {
 				ServerLevel spaceLevel = level.getServer().getLevel(CubismMod.SPACE_DIMENSION);
 				if (planet != null && spaceLevel != null) {
 					Vec3 offset = layout.cubeOffset(SeamLayout.SPACE, anchorPos.x, anchorPos.y, anchorPos.z);
-					if (offset.length() >= planet.exitRadius()) {
+					double dist = offset.length();
+					if (dist >= planet.exitRadius()) {
 						transferAssemblyToDimension(level, container, pipeline, spaceLevel, group, SpaceTransition.localSpaceOrigin(layout), planet.center());
 						continue;
+					}
+					if (now % 10L == 0L && dist >= planet.exitRadius() - 96.0) {
+						prewarmBoxChunks(spaceLevel, planet.center().add(offset), 24.0);
 					}
 				}
 			}

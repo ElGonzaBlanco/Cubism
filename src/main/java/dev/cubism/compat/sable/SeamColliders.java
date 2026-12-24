@@ -7,9 +7,9 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkSource;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
-import net.minecraft.world.level.chunk.status.ChunkStatus;
 
 /**
  * Folds main-world chunk sections across cube seams before Sable bakes them into Rapier terrain colliders.
@@ -40,9 +40,10 @@ public final class SeamColliders {
 		LevelChunkSection folded = new LevelChunkSection(level.registryAccess().registryOrThrow(Registries.BIOME));
 		int[] owner = new int[3];
 		BlockPos.MutableBlockPos mpos = new BlockPos.MutableBlockPos();
+		ChunkSource chunkSource = level.getChunkSource();
 		int cachedCx = Integer.MIN_VALUE;
 		int cachedCz = Integer.MIN_VALUE;
-		ChunkAccess cachedChunk = null;
+		LevelChunk cachedChunk = null;
 		for (int ly = 0; ly < 16; ly++) {
 			int wy = y0 + ly;
 			for (int lz = 0; lz < 16; lz++) {
@@ -58,7 +59,8 @@ public final class SeamColliders {
 						if (cx != cachedCx || cz != cachedCz) {
 							cachedCx = cx;
 							cachedCz = cz;
-							cachedChunk = level.getChunk(cx, cz, ChunkStatus.FULL, false);
+							// Non-blocking lookup: getChunk(..., FULL, false) still stalls in managedBlock under C2ME.
+							cachedChunk = chunkSource.getChunkNow(cx, cz);
 						}
 						BlockState ownerState = cachedChunk != null ? cachedChunk.getBlockState(mpos.set(owner[0], owner[1], owner[2])) : Blocks.AIR.defaultBlockState();
 						if (ownerState.isAir()) {

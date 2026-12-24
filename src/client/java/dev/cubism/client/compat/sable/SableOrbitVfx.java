@@ -74,8 +74,8 @@ public final class SableOrbitVfx {
 	private static @Nullable DynamicTexture vaporConeTexObj;
 	private static @Nullable ResourceLocation vaporConeTexId;
 
-	private static final double PLASMA_MIN_SPEED = 1.2;    // blocks/tick (24 m/s)
-	private static final double PLASMA_MAX_SPEED = 3.5;    // blocks/tick (70 m/s)
+	private static final double PLASMA_MIN_SPEED = 0.95;   // blocks/tick (~19 m/s, 20% easier trigger)
+	private static final double PLASMA_MAX_SPEED = 2.8;    // blocks/tick (~56 m/s, 20% easier full intensity)
 	private static final double MACH_TRIGGER_SPEED = 2.8;  // blocks/tick (56 m/s)
 	private static final double MACH_RESET_SPEED = MACH_TRIGGER_SPEED * 0.85;
 	private static final double MAX_TICK_JUMP = 25.0;      // ignore teleport / seam crossing spikes

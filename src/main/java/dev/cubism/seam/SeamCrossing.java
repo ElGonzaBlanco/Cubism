@@ -517,7 +517,8 @@ public final class SeamCrossing {
 		if (level instanceof ServerLevel server) {
 			for (int chunkX = SectionPos.blockToSectionCoord(box.minX); chunkX <= SectionPos.blockToSectionCoord(box.maxX); chunkX++) {
 				for (int chunkZ = SectionPos.blockToSectionCoord(box.minZ); chunkZ <= SectionPos.blockToSectionCoord(box.maxZ); chunkZ++) {
-					if (!server.getChunkSource().hasChunk(chunkX, chunkZ)) {
+					// getChunkNow checks for a ready FULL chunk; hasChunk returns true for in-flight C2ME chunks and stalls.
+					if (server.getChunkSource().getChunkNow(chunkX, chunkZ) == null) {
 						return false;
 					}
 				}
@@ -713,7 +714,9 @@ public final class SeamCrossing {
 			yRot = (float) Math.toDegrees(Math.atan2(-heading.x, heading.z));
 			xRot = entity.getXRot();
 		}
-		return new Turned(free(entity, center.subtract(0.0, halfHeight, 0.0)), SeamInteraction.rotate(m, entity.getDeltaMovement()), yRot, xRot);
+		Vec3 feet = center.subtract(0.0, halfHeight, 0.0);
+		Vec3 placed = toFace == SeamLayout.SPACE ? feet : free(entity, feet);
+		return new Turned(placed, SeamInteraction.rotate(m, entity.getDeltaMovement()), yRot, xRot);
 	}
 
 	/**

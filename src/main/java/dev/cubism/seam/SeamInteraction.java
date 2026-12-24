@@ -369,6 +369,10 @@ public final class SeamInteraction {
 	 * stored positions.
 	 */
 	public static <T> List<T> acrossSeams(SeamLayout layout, double atX, double atZ, AABB box, Function<AABB, List<T>> search) {
+		// Guard against cross-region AABBs (e.g. passenger+vehicle minmax spanning SPACE_X during a transition).
+		if (!(box.getXsize() <= 512.0 && box.getYsize() <= 512.0 && box.getZsize() <= 512.0)) {
+			return new ArrayList<>();
+		}
 		List<T> found = search.apply(box);
 		int face = regionFace(layout, atX, atZ);
 		if (face < 0) {
