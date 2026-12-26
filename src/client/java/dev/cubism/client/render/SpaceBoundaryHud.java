@@ -36,26 +36,18 @@ public final class SpaceBoundaryHud {
 		String label;
 		int accentColor;
 		if (PlanetRegistry.isSpace(level)) {
-			double sunDist = pos.distanceTo(SolarSystem.SUN_CENTER);
-			if (sunDist < SolarSystem.SUN_CORONA_WARN_RADIUS) {
-				remaining = Math.max(0.0, sunDist - SolarSystem.SUN_RADIUS);
-				band = Math.max(1.0, SolarSystem.SUN_CORONA_WARN_RADIUS - SolarSystem.SUN_RADIUS);
-				label = "Solar Corona Heat";
-				accentColor = 0xFF9A2E;
-			} else {
-				double worldTicks = SolarSystem.worldTicks(level, deltaTracker.getGameTimeDeltaPartialTick(false));
-				PlanetRegistry.PlanetEntry closest = PlanetRegistry.closest(pos.x, pos.y, pos.z, worldTicks, true);
-				if (closest == null) {
-					return;
-				}
-				double dist = pos.distanceTo(closest.positionAt(worldTicks));
-				remaining = dist - closest.entryRadius();
-				if (remaining > SpaceTransition.WARNING_BAND || remaining < 0.0) {
-					return;
-				}
-				label = "Entering " + planetLabel(closest.dimension()) + " Orbit";
-				accentColor = closest.atmosphereColor();
+			double worldTicks = SolarSystem.worldTicks(level, deltaTracker.getGameTimeDeltaPartialTick(false));
+			PlanetRegistry.PlanetEntry closest = PlanetRegistry.closest(pos.x, pos.y, pos.z, worldTicks, true);
+			if (closest == null) {
+				return;
 			}
+			double dist = pos.distanceTo(closest.positionAt(worldTicks));
+			remaining = dist - closest.entryRadius();
+			if (remaining > SpaceTransition.WARNING_BAND || remaining < 0.0) {
+				return;
+			}
+			label = "Entering " + planetLabel(closest.dimension()) + " Orbit";
+			accentColor = closest.atmosphereColor();
 		} else {
 			SeamLayout layout = SeamClient.layout;
 			if (layout == null || !layout.hasSpace() || !layout.inSpace(Mth.floor(pos.x), Mth.floor(pos.z))) {

@@ -1,0 +1,20 @@
+{
+  "dimension": "cubism:sun",
+  "orbit_radius": 0.0,
+  "orbit_y": 0.0,
+  "orbit_period_ticks": 0.0,
+  "orbit_phase_deg": 0.0,
+  "rotation_period_ticks": 120000.0,
+  "rotation_phase_deg": 0.0,
+  "atmosphere_color": "#FFAE38",
+  "atmosphere_strength": 0.85,
+  "has_clouds": false,
+  "cloud_layers": 0,
+  "gravity_multiplier": 1.4,
+  "air_density_multiplier": 0.5,
+  "hazard": "none",
+  "visible_from_space": true,
+  "nether_style": false,
+  "gas_giant": false,
+  "sun": true
+}

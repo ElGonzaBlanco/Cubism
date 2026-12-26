@@ -99,6 +99,7 @@ public final class CubeSky {
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "clouds"), DefaultVertexFormat.POSITION_COLOR), shader -> CubeClouds.shader = shader);
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "asteroid_ring"), DefaultVertexFormat.POSITION), shader -> AsteroidRingView.ringShader = shader);
 				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "asteroid_rock"), DefaultVertexFormat.POSITION_TEX_COLOR), shader -> AsteroidRingView.rockShader = shader);
+				event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "overworld_ring"), DefaultVertexFormat.POSITION), shader -> OverworldRingView.ringShader = shader);
 				if (SeamClient.SABLE) {
 					event.registerShader(new ShaderInstance(event.getResourceProvider(), ResourceLocation.fromNamespaceAndPath("cubism", "reentry_plasma"), DefaultVertexFormat.POSITION_TEX_COLOR), shader -> dev.cubism.client.compat.sable.SableOrbitVfx.plasmaShader = shader);
 				}
@@ -577,6 +578,10 @@ public final class CubeSky {
 		return interplanetary;
 	}
 
+	static double currentWorldTicks() {
+		return currentWorldTicks;
+	}
+
 	/** Draws other visible orbiting planets in the skybox as seen from inside the current planet. */
 	public static void renderOtherPlanets(Matrix4f modelView, Matrix4f projection, float fade) {
 		ShaderInstance shader = PlanetView.shader;
@@ -601,7 +606,7 @@ public final class CubeSky {
 
 		List<PlanetRegistry.PlanetEntry> planets = new ArrayList<>();
 		for (PlanetRegistry.PlanetEntry planet : PlanetRegistry.all(true)) {
-			if (planet.visibleFromSpace() && !planet.dimension().equals(self.dimension())) {
+			if (planet.visibleFromSpace() && !planet.sun() && !planet.dimension().equals(self.dimension())) {
 				planets.add(planet);
 			}
 		}
@@ -662,7 +667,7 @@ public final class CubeSky {
 				List<SpaceBody> bodies = new ArrayList<>();
 				bodies.add(new SpaceBody(null, INTERPLANETARY_CAM.lengthSquared()));
 				for (PlanetRegistry.PlanetEntry planet : PlanetRegistry.all(true)) {
-					if (planet.visibleFromSpace()) {
+					if (planet.visibleFromSpace() && !planet.sun()) {
 						bodies.add(new SpaceBody(
 							planet,
 							planet.distanceToSqr(INTERPLANETARY_CAM.x, INTERPLANETARY_CAM.y, INTERPLANETARY_CAM.z, currentWorldTicks)
@@ -713,8 +718,14 @@ public final class CubeSky {
 		boolean hasClouds = entry == null || entry.hasClouds();
 		int cloudLayers = entry != null ? entry.cloudLayers() : 2;
 		boolean gasGiant = entry != null && entry.gasGiant();
+		boolean isSun = entry != null && entry.sun();
 		float coreSize = layout.radius - layout.edgeRounding();
 		float edgeSize = layout.edgeRounding();
+		if (isSun) {
+			// Negative atmosphere strength signals self-luminous solar rendering in planet.fsh (never dark/night).
+			drawPlanetFaces(modelView, projection, shader, faces, layout, coreSize, edgeSize, atmoColor, -Math.max(0.25F, atmoStrength), planetFade, SUN, true);
+			return;
+		}
 		drawPlanetAtmosphere(modelView, projection, coreSize, edgeSize, atmoColor, atmoStrength, orbit, SUN, 0.0F);
 		drawPlanetFaces(modelView, projection, shader, faces, layout, coreSize, edgeSize, atmoColor, atmoStrength, planetFade, SUN, true);
 		if (hasClouds && cloudLayers > 0) {
@@ -732,16 +743,25 @@ public final class CubeSky {
 		float edgeSize = planetLayout.edgeRounding();
 		int atmoColor = planet.atmosphereColor();
 		float atmoStrength = planet.atmosphereStrength();
+		boolean isOverworld = planet.dimension().equals(net.minecraft.world.level.Level.OVERWORLD);
 		// Pass 1: outer atmospheric limb scattering behind the planet silhouette.
 		drawPlanetAtmosphere(modelView, projection, coreSize, edgeSize, atmoColor, atmoStrength, fade, sunDirCube, 0.0F);
 		// Pass 2: solid terrain cube faces shaded by this planet's sun direction.
-		drawPlanetFaces(modelView, projection, shader, faces, planetLayout, coreSize, edgeSize, atmoColor, atmoStrength, fade, sunDirCube, clearDepthAfter);
+		drawPlanetFaces(modelView, projection, shader, faces, planetLayout, coreSize, edgeSize, atmoColor, atmoStrength, fade, sunDirCube, clearDepthAfter && !isOverworld);
 		// Pass 3: dual-layer volumetric drifting clouds (cumulus + high cirrus / gas giant jet streams).
 		if (planet.hasClouds() && planet.cloudLayers() > 0) {
 			drawPlanetClouds(modelView, projection, coreSize, edgeSize, atmoColor, atmoStrength, fade, sunDirCube, planet.cloudLayers(), planet.gasGiant());
 		}
 		// Pass 4: subtle front atmospheric aerial-perspective veil so clouds sit nestled inside the atmosphere.
 		drawPlanetAtmosphere(modelView, projection, coreSize, edgeSize, atmoColor, atmoStrength, fade, sunDirCube, 1.0F);
+		if (isOverworld) {
+			OverworldRingView.render(modelView, projection, FRAME, sunDirCube, planetLayout.radius, 0.85F * fade);
+			if (clearDepthAfter) {
+				RenderSystem.depthMask(true);
+				RenderSystem.clear(org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+				RenderSystem.depthMask(false);
+			}
+		}
 	}
 
 	private static boolean irisShaderPackActive() {
@@ -894,30 +914,40 @@ public final class CubeSky {
 		}
 	}
 
-	/** Renders the central 3D cube Sun at {@link SolarSystem#SUN_CENTER} in {@code cubism:space} with true perspective size. */
+	/** Renders the central 3D cube Sun at {@link SolarSystem#SUN_CENTER} in {@code cubism:space} in exact true perspective. */
 	private static void renderSpaceSun(Matrix4f modelView, Matrix4f projection, float alpha) {
 		ShaderInstance shader = sunShader;
 		if (shader == null || alpha <= 0.001F) {
 			return;
 		}
-		float dist = Math.max(1.0F, INTERPLANETARY_CAM.length());
-		Vector3f toSun = new Vector3f(-INTERPLANETARY_CAM.x / dist, -INTERPLANETARY_CAM.y / dist, -INTERPLANETARY_CAM.z / dist);
-		float angRatio = (float) (SolarSystem.SUN_RADIUS / dist);
+		PlanetRegistry.PlanetEntry sunEntry = PlanetRegistry.sun(true);
+		float sunRadius = sunEntry != null ? (float) sunEntry.radius() : (float) SolarSystem.SUN_RADIUS;
+		float rawDist = INTERPLANETARY_CAM.length();
+		float invRaw = rawDist > 1.0E-4F ? 1.0F / rawDist : 0.0F;
+		Vector3f toSun = invRaw > 0.0F
+			? new Vector3f(-INTERPLANETARY_CAM.x * invRaw, -INTERPLANETARY_CAM.y * invRaw, -INTERPLANETARY_CAM.z * invRaw)
+			: new Vector3f(0.0F, 1.0F, 0.0F);
+		float dist = Math.max(sunRadius * 1.05F, rawDist);
+		float angRatio = sunRadius / dist;
 		boolean irisActive = irisShaderPackActive();
 
-		// Corona billboard scaled proportionally to the Sun's true apparent angular radius.
-		float coronaScaleMult = Mth.clamp(angRatio * 14.3F, 0.55F, 5.2F);
-		renderSunCoronaDir(modelView, projection, toSun, alpha, irisActive, coronaScaleMult);
+		// Organic corona scales proportionally with apparent angular size and softens cleanly near orbital entry.
+		float coronaScaleMult = Mth.clamp(angRatio * 12.5F, 0.45F, 4.8F);
+		float closeSoften = sunEntry != null
+			? Mth.clamp((dist - (float) sunEntry.entryRadius() * 0.75F) / 380.0F, 0.25F, 1.0F)
+			: 1.0F;
+		renderSunCoronaDir(modelView, projection, toSun, alpha * closeSoften, irisActive, coronaScaleMult);
 
-		float hdrScale = irisActive ? 2.3F : 1.0F;
+		// Uniformly scale world-space (sun - camera) by skyDist / dist: preserves 100% exact 3D perspective at all distances.
+		float hdrScale = irisActive ? 2.6F : 1.0F;
 		float skyDist = 25.0F;
-		float sunRadiusScaled = skyDist * Math.min(angRatio, 0.54F);
-		float sunSpin = (float) ((currentWorldTicks / 120000.0) * Math.PI * 2.0);
+		float sunRadiusScaled = skyDist * angRatio;
+		Matrix3f sunOrient = sunEntry != null
+			? sunEntry.orientationAtF(currentWorldTicks)
+			: SolarSystem.sunToSpaceMatrixF(currentWorldTicks);
 		Matrix4f sunModelView = new Matrix4f(modelView)
 			.translate(toSun.x * skyDist, toSun.y * skyDist, toSun.z * skyDist)
-			.rotateY(sunSpin)
-			.rotateX((float) Math.toRadians(22.0))
-			.rotateZ((float) Math.toRadians(14.0))
+			.mul(new Matrix4f().set(sunOrient))
 			.scale(sunRadiusScaled);
 
 		VertexBuffer vertices = ensureSunCube();
@@ -954,11 +984,16 @@ public final class CubeSky {
 		}
 	}
 
-	/** Draws a bright, solid 3D cube sun and orbital corona/flare in a planet's skybox, scaled by orbital distance. */
+	/** Draws a bright, solid 3D cube sun and orbital corona in a planet's skybox, scaled by orbital distance. */
 	public static void renderSun(Matrix4f modelView, Matrix4f projection, float rainBrightness, float alpha) {
 		ShaderInstance shader = sunShader;
 		Matrix3f frame = celestial;
 		if (shader == null || frame == null || alpha <= 0.001F) {
+			return;
+		}
+		ClientLevel level = Minecraft.getInstance().level;
+		PlanetRegistry.PlanetEntry self = level == null ? null : PlanetRegistry.byDimension(level.dimension(), true);
+		if (self != null && self.sun()) {
 			return;
 		}
 		float rainFade = Mth.lerp(orbit, Mth.clamp(rainBrightness, 0.0F, 1.0F), 1.0F);
@@ -969,16 +1004,16 @@ public final class CubeSky {
 			return;
 		}
 		boolean irisActive = irisShaderPackActive();
-		ClientLevel level = Minecraft.getInstance().level;
-		PlanetRegistry.PlanetEntry self = level == null ? null : PlanetRegistry.byDimension(level.dimension(), true);
-		double orbitDist = self != null && self.orbitRadius() > 100.0 ? self.orbitRadius() : 4000.0;
-		float sunScale = Mth.clamp(100.0F * (float) (SolarSystem.SUN_RADIUS / orbitDist), 2.8F, 15.0F);
-		float coronaScaleMult = Mth.clamp((float) (4000.0 / orbitDist), 0.55F, 1.85F);
+		double orbitDist = self != null && self.orbitRadius() > 100.0 ? self.orbitRadius() : 4550.0;
+		PlanetRegistry.PlanetEntry sunEntry = PlanetRegistry.sun(true);
+		double sunRad = sunEntry != null ? sunEntry.radius() : SolarSystem.SUN_RADIUS;
+		float sunScale = Mth.clamp(100.0F * (float) (sunRad / orbitDist), 2.8F, 15.0F);
+		float coronaScaleMult = Mth.clamp((float) (4550.0 / orbitDist), 0.55F, 1.95F);
 
 		renderSunCoronaDir(modelView, projection, frame.getColumn(1, new Vector3f()).normalize(), visibility, irisActive, coronaScaleMult);
 
 		float hdrScale = irisActive ? Mth.lerp(orbit, 2.1F, 2.4F) : 1.0F;
-		float sunSpin = (float) ((currentWorldTicks / 120000.0) * Math.PI * 2.0);
+		float sunSpin = (float) ((currentWorldTicks / SolarSystem.SUN_ROTATION_PERIOD_TICKS) * Math.PI * 2.0);
 		Matrix4f sunModelView = new Matrix4f(modelView)
 			.rotate(new Quaternionf().setFromNormalized(frame))
 			.translate(0.0F, 100.0F, 0.0F)
@@ -1034,10 +1069,11 @@ public final class CubeSky {
 		if (coronaVis <= 0.001F) {
 			return;
 		}
+		float coronaSize = 46.0F * scaleMult;
 		Matrix4f coronaModelView = new Matrix4f()
 			.translate(sunViewPos.x, sunViewPos.y, sunViewPos.z)
-			.scale(92.0F * scaleMult, 40.0F * scaleMult, 1.0F);
-		float coronaHdr = irisActive ? 1.55F : 1.0F;
+			.scale(coronaSize, coronaSize, 1.0F);
+		float coronaHdr = irisActive ? 1.50F : 1.0F;
 		VertexBuffer quad = ensureSunCoronaQuad();
 		RenderSystem.enableDepthTest();
 		RenderSystem.depthMask(false);
@@ -1048,6 +1084,10 @@ public final class CubeSky {
 			GlStateManager.SourceFactor.ZERO, GlStateManager.DestFactor.ONE
 		);
 		RenderSystem.setShaderColor(coronaVis, coronaHdr, orbit, flareIntensity);
+		Uniform sunTimeUniform = shader.getUniform("SunTime");
+		if (sunTimeUniform != null) {
+			sunTimeUniform.set((float) ((currentWorldTicks % 240000.0) * 0.015));
+		}
 		shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, coronaModelView, projection, Minecraft.getInstance().getWindow());
 		shader.apply();
 		if (SeamClient.IRIS) {
@@ -1098,6 +1138,9 @@ public final class CubeSky {
 		} finally {
 			FRAME.set(savedFrame);
 		}
+		if (level.dimension().equals(net.minecraft.world.level.Level.OVERWORLD)) {
+			OverworldRingView.render(modelView, projection, FRAME, SUN, overworldRadius(), 0.85F * visibility);
+		}
 	}
 
 	public static void reset() {
@@ -1112,6 +1155,7 @@ public final class CubeSky {
 	public static void close() {
 		reset();
 		AsteroidRingView.close();
+		OverworldRingView.close();
 		if (box != null) {
 			box.close();
 			box = null;

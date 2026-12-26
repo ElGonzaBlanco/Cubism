@@ -11,10 +11,12 @@ import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import dev.cubism.client.SeamClient;
 import dev.cubism.space.AsteroidBeltLayout;
+import dev.cubism.space.SolarSystem;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.jspecify.annotations.Nullable;
@@ -22,15 +24,16 @@ import org.jspecify.annotations.Nullable;
 import java.util.Random;
 
 /**
- * Renders the Overworld's orbital asteroid belt in the skybox using a CosmicHorizons-inspired 1D radial ring LUT
- * (fine ringlets, Cassini-style divisions, and planet shadow) plus 3,000 crisp small Minecraft-style cube particles.
+ * Renders the Solar Main Asteroid Belt in the skybox using a 1D radial ring LUT (fine ringlets and Cassini-style
+ * divisions) plus crisp Minecraft-style voxel proxy asteroids matching {@link AsteroidBeltLayout} 1:1 on the
+ * shared inclined solar-system ecliptic plane.
  */
 public final class AsteroidRingView {
 	private static final float R_INNER = (float) AsteroidBeltLayout.R_INNER;
 	private static final float R_OUTER = (float) AsteroidBeltLayout.R_OUTER;
 	private static final int RING_SEGMENTS = 128;
-	private static final int VOXEL_GRID = 9;
-	private static final float VOXEL_SIZE = 3.0F;
+	private static final int VOXEL_GRID = 7;
+	private static final float VOXEL_SIZE = 3.8F;
 	private static final int LUT_WIDTH = 512;
 	private static final ResourceLocation RING_LUT_ID = ResourceLocation.fromNamespaceAndPath("cubism", "dynamic/asteroid_ring_lut");
 	private static final ResourceLocation ROCK_TEX_ID = ResourceLocation.withDefaultNamespace("textures/block/deepslate.png");
@@ -197,18 +200,18 @@ public final class AsteroidRingView {
 				float c0 = (float) Math.cos(a0), s0 = (float) Math.sin(a0);
 				float c1 = (float) Math.cos(a1), s1 = (float) Math.sin(a1);
 
-				float ix0 = R_INNER * c0, iz0 = R_INNER * s0;
-				float ox0 = R_OUTER * c0, oz0 = R_OUTER * s0;
-				float ix1 = R_INNER * c1, iz1 = R_INNER * s1;
-				float ox1 = R_OUTER * c1, oz1 = R_OUTER * s1;
+				Vec3 i0 = SolarSystem.eclipticToSpace(R_INNER * c0, 0.0, R_INNER * s0);
+				Vec3 o0 = SolarSystem.eclipticToSpace(R_OUTER * c0, 0.0, R_OUTER * s0);
+				Vec3 i1 = SolarSystem.eclipticToSpace(R_INNER * c1, 0.0, R_INNER * s1);
+				Vec3 o1 = SolarSystem.eclipticToSpace(R_OUTER * c1, 0.0, R_OUTER * s1);
 
-				builder.addVertex(ix0, 0.0F, iz0);
-				builder.addVertex(ox0, 0.0F, oz0);
-				builder.addVertex(ox1, 0.0F, oz1);
+				builder.addVertex((float) i0.x, (float) i0.y, (float) i0.z);
+				builder.addVertex((float) o0.x, (float) o0.y, (float) o0.z);
+				builder.addVertex((float) o1.x, (float) o1.y, (float) o1.z);
 
-				builder.addVertex(ix0, 0.0F, iz0);
-				builder.addVertex(ox1, 0.0F, oz1);
-				builder.addVertex(ix1, 0.0F, iz1);
+				builder.addVertex((float) i0.x, (float) i0.y, (float) i0.z);
+				builder.addVertex((float) o1.x, (float) o1.y, (float) o1.z);
+				builder.addVertex((float) i1.x, (float) i1.y, (float) i1.z);
 			}
 			try (MeshData mesh = builder.buildOrThrow()) {
 				VertexBuffer vb = new VertexBuffer(VertexBuffer.Usage.STATIC);
@@ -231,10 +234,21 @@ public final class AsteroidRingView {
 		}
 		builtBeltSeed = beltSeed;
 
-		java.util.List<AsteroidBeltLayout.AsteroidCell> cells = new java.util.ArrayList<>(1400);
+		java.util.List<AsteroidBeltLayout.AsteroidCell> cells = new java.util.ArrayList<>(4600);
 		int maxG = AsteroidBeltLayout.GRID_MAX_XZ;
+		double minR = AsteroidBeltLayout.R_INNER - AsteroidBeltLayout.CELL_SIZE;
+		double maxR = AsteroidBeltLayout.R_OUTER + AsteroidBeltLayout.CELL_SIZE;
+		double minRSq = minR * minR;
+		double maxRSq = maxR * maxR;
 		for (int gx = -maxG; gx <= maxG; gx++) {
+			double cx = (gx + 0.5) * AsteroidBeltLayout.CELL_SIZE;
+			double cxSq = cx * cx;
 			for (int gz = -maxG; gz <= maxG; gz++) {
+				double cz = (gz + 0.5) * AsteroidBeltLayout.CELL_SIZE;
+				double rSq = cxSq + cz * cz;
+				if (rSq < minRSq || rSq > maxRSq) {
+					continue;
+				}
 				for (int gy = -1; gy <= 1; gy++) {
 					AsteroidBeltLayout.AsteroidCell cell = AsteroidBeltLayout.sampleCell(beltSeed, gx, gy, gz);
 					if (cell != null) {
@@ -244,8 +258,8 @@ public final class AsteroidRingView {
 			}
 		}
 
-		// Upper-bound estimate: ~160 exposed faces per 9x9x9 voxel asteroid * 6 verts
-		int maxVerts = Math.max(1, cells.size()) * 180 * 6;
+		// Upper-bound estimate: ~120 exposed faces per 7x7x7 voxel asteroid * 6 verts
+		int maxVerts = Math.max(1, cells.size()) * 120 * 6;
 		try (ByteBufferBuilder bytes = new ByteBufferBuilder(maxVerts * DefaultVertexFormat.POSITION_TEX_COLOR.getVertexSize())) {
 			BufferBuilder builder = new BufferBuilder(bytes, VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_TEX_COLOR);
 			boolean[][][] grid = new boolean[VOXEL_GRID][VOXEL_GRID][VOXEL_GRID];

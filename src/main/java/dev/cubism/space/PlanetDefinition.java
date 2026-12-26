@@ -30,7 +30,8 @@ public record PlanetDefinition(
 	PlanetRegistry.PlanetHazard hazard,
 	boolean visibleFromSpace,
 	boolean netherStyle,
-	boolean gasGiant
+	boolean gasGiant,
+	boolean sun
 ) {
 	private record OrbitParams(
 		double orbitRadius,
@@ -75,13 +76,14 @@ public record PlanetDefinition(
 		PlanetRegistry.PlanetHazard.CODEC.optionalFieldOf("hazard", PlanetRegistry.PlanetHazard.NONE).forGetter(PlanetDefinition::hazard),
 		Codec.BOOL.optionalFieldOf("visible_from_space", true).forGetter(PlanetDefinition::visibleFromSpace),
 		Codec.BOOL.optionalFieldOf("nether_style", false).forGetter(PlanetDefinition::netherStyle),
-		Codec.BOOL.optionalFieldOf("gas_giant", false).forGetter(PlanetDefinition::gasGiant)
-	).apply(instance, (dim, center, orb, atmoColor, atmoStrength, hasClouds, cloudLayers, gMult, airMult, hazard, vis, nether, gas) ->
+		Codec.BOOL.optionalFieldOf("gas_giant", false).forGetter(PlanetDefinition::gasGiant),
+		Codec.BOOL.optionalFieldOf("sun", false).forGetter(PlanetDefinition::sun)
+	).apply(instance, (dim, center, orb, atmoColor, atmoStrength, hasClouds, cloudLayers, gMult, airMult, hazard, vis, nether, gas, sun) ->
 		new PlanetDefinition(
 			dim, center,
 			orb.orbitRadius(), orb.orbitY(), orb.orbitPeriodTicks(), orb.orbitPhaseDeg(),
 			orb.rotationPeriodTicks(), orb.rotationPhaseDeg(),
-			atmoColor, atmoStrength, hasClouds, cloudLayers, gMult, airMult, hazard, vis, nether, gas
+			atmoColor, atmoStrength, hasClouds, cloudLayers, gMult, airMult, hazard, vis, nether, gas, sun
 		)
 	));
 

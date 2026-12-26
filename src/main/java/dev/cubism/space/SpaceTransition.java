@@ -47,7 +47,7 @@ public final class SpaceTransition {
 		return new Vec3(SeamLayout.SPACE_X + 0.5, layout.centerY + 0.5, 0.5);
 	}
 
-	/** Checks standalone (unmounted / non-contraption) players for orbital border crossings and solar corona repulsion. */
+	/** Checks standalone (unmounted / non-contraption) players for orbital border crossings. */
 	public static void tick(ServerLevel level) {
 		long now = level.getGameTime();
 		double worldTicks = SolarSystem.worldTicks(level);
@@ -59,15 +59,6 @@ public final class SpaceTransition {
 				}
 				if (CubismMod.SABLE && SableCommonLink.isAboardSubLevel(player)) {
 					continue;
-				}
-				// Gentle solar-wind repulsion so standalone players cannot clip inside the central Sun mesh.
-				Vec3 fromSun = player.position().subtract(SolarSystem.SUN_CENTER);
-				double sunDist = fromSun.length();
-				if (sunDist < SolarSystem.SUN_PUSH_RADIUS && !player.isSpectator()) {
-					Vec3 outward = sunDist > 1.0E-3 ? fromSun.scale(1.0 / sunDist) : new Vec3(1.0, 0.0, 0.0);
-					double push = 0.28 + 0.9 * Mth.clamp((SolarSystem.SUN_PUSH_RADIUS - sunDist) / 120.0, 0.0, 1.0);
-					player.setDeltaMovement(player.getDeltaMovement().add(outward.scale(push)));
-					player.hurtMarked = true;
 				}
 
 				PlanetRegistry.PlanetEntry closest = PlanetRegistry.closest(player.getX(), player.getY(), player.getZ(), worldTicks, false);

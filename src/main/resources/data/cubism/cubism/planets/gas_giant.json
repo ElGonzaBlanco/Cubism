@@ -1,8 +1,8 @@
 {
   "dimension": "cubism:gas_giant",
-  "orbit_radius": 6900.0,
+  "orbit_radius": 3000.0,
   "orbit_y": 0.0,
-  "orbit_period_ticks": 576000.0,
+  "orbit_period_ticks": 210000.0,
   "orbit_phase_deg": -48.0,
   "rotation_period_ticks": 12000.0,
   "rotation_phase_deg": 0.0,
@@ -15,5 +15,6 @@
   "hazard": "none",
   "visible_from_space": true,
   "nether_style": false,
-  "gas_giant": true
+  "gas_giant": true,
+  "sun": false
 }

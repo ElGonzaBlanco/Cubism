@@ -4,6 +4,7 @@ import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import dev.cubism.CubismMod;
 import dev.cubism.space.AsteroidBeltLayout;
+import dev.cubism.space.SolarSystem;
 import dev.cubism.space.SpaceResources;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -34,9 +35,9 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * Deterministic void + orbital asteroid belt generator for {@code cubism:space}.
- * Generates craggy asteroids in a ring around {@code (0, 0, 0)} ({@code R_inner = 820}, {@code R_outer = 1280},
- * {@code Y in [-140, +140]}) so Distant Horizons bakes LODs for the entire belt automatically.
+ * Deterministic void + inclined Solar Main Asteroid Belt generator for {@code cubism:space}.
+ * Generates real voxel asteroids in a coplanar inclined ring around {@code (0, 0, 0)} matching
+ * {@link AsteroidBeltLayout} 1:1 so Distant Horizons bakes LODs for the entire belt automatically.
  */
 public final class SpaceChunkGenerator extends ChunkGenerator {
 	private static final DeferredRegister<MapCodec<? extends ChunkGenerator>> CHUNK_GENERATORS =
@@ -55,7 +56,7 @@ public final class SpaceChunkGenerator extends ChunkGenerator {
 	public static final double R_OUTER = AsteroidBeltLayout.R_OUTER;
 	private static final int MIN_Y = -1024;
 	private static final int GEN_DEPTH = 2048;
-	private static final int CHUNK_REJECT_MARGIN = 32;
+	private static final int CHUNK_REJECT_MARGIN = 48;
 	public static final ResourceLocation ASTEROID_RANDOM_ID = ResourceLocation.fromNamespaceAndPath(CubismMod.MOD_ID, "asteroid_belt");
 
 	private final Holder<Biome> biome;
@@ -111,17 +112,23 @@ public final class SpaceChunkGenerator extends ChunkGenerator {
 		int minZ = cp.getMinBlockZ();
 		int maxZ = cp.getMaxBlockZ();
 
-		double dist = Math.hypot(minX + 8.0, minZ + 8.0);
+		// Project chunk center onto the inclined ecliptic plane (wz = by*sin + bz*cos => bz ~= wz/cos).
+		double midBx = minX + 8.0;
+		double midBz = (minZ + 8.0) / SolarSystem.ECLIPTIC_COS;
+		double dist = Math.hypot(midBx, midBz);
 		if (dist < R_INNER - CHUNK_REJECT_MARGIN || dist > R_OUTER + CHUNK_REJECT_MARGIN) {
 			return CompletableFuture.completedFuture(chunk);
 		}
 
 		PositionalRandomFactory rf = random.getOrCreateRandomFactory(ASTEROID_RANDOM_ID);
 		long beltSeed = rf.at(0, 0, 0).nextLong();
-		int minGx = Math.floorDiv(minX - AsteroidBeltLayout.MAX_ASTEROID_RADIUS - 4, AsteroidBeltLayout.CELL_SIZE);
-		int maxGx = Math.floorDiv(maxX + AsteroidBeltLayout.MAX_ASTEROID_RADIUS + 4, AsteroidBeltLayout.CELL_SIZE);
-		int minGz = Math.floorDiv(minZ - AsteroidBeltLayout.MAX_ASTEROID_RADIUS - 4, AsteroidBeltLayout.CELL_SIZE);
-		int maxGz = Math.floorDiv(maxZ + AsteroidBeltLayout.MAX_ASTEROID_RADIUS + 4, AsteroidBeltLayout.CELL_SIZE);
+		double pad = AsteroidBeltLayout.MAX_ASTEROID_RADIUS + 4.0;
+		double maxBySpan = AsteroidBeltLayout.BELT_MAX_Y + pad;
+		double zHalf = (maxBySpan * Math.abs(SolarSystem.ECLIPTIC_SIN)) / SolarSystem.ECLIPTIC_COS + pad;
+		int minGx = Math.floorDiv(minX - (int) Math.ceil(pad), AsteroidBeltLayout.CELL_SIZE);
+		int maxGx = Math.floorDiv(maxX + (int) Math.ceil(pad), AsteroidBeltLayout.CELL_SIZE);
+		int minGz = Math.floorDiv((int) Math.floor(minZ / SolarSystem.ECLIPTIC_COS - zHalf), AsteroidBeltLayout.CELL_SIZE);
+		int maxGz = Math.floorDiv((int) Math.ceil(maxZ / SolarSystem.ECLIPTIC_COS + zHalf), AsteroidBeltLayout.CELL_SIZE);
 
 		BlockState deepslate = Blocks.DEEPSLATE.defaultBlockState();
 		BlockState basalt = Blocks.BASALT.defaultBlockState();
@@ -144,8 +151,8 @@ public final class SpaceChunkGenerator extends ChunkGenerator {
 					double bound = cell.radius() + 4.0;
 					int x0 = Math.max(minX, (int) Math.floor(cell.ax() - bound));
 					int x1 = Math.min(maxX, (int) Math.ceil(cell.ax() + bound));
-					int y0 = Math.max(Math.max(chunkMinY, -AsteroidBeltLayout.BELT_MAX_Y), (int) Math.floor(cell.ay() - bound));
-					int y1 = Math.min(Math.min(chunkMaxY, AsteroidBeltLayout.BELT_MAX_Y), (int) Math.ceil(cell.ay() + bound));
+					int y0 = Math.max(chunkMinY, (int) Math.floor(cell.ay() - bound));
+					int y1 = Math.min(chunkMaxY, (int) Math.ceil(cell.ay() + bound));
 					int z0 = Math.max(minZ, (int) Math.floor(cell.az() - bound));
 					int z1 = Math.min(maxZ, (int) Math.ceil(cell.az() + bound));
 
@@ -193,7 +200,7 @@ public final class SpaceChunkGenerator extends ChunkGenerator {
 
 	@Override
 	public void addDebugScreenInfo(List<String> info, RandomState random, BlockPos pos) {
-		double d = Math.hypot(pos.getX(), pos.getZ());
-		info.add(String.format("SpaceBelt: r=%.0f (belt %.0f..%.0f)", d, R_INNER, R_OUTER));
+		double d = Math.hypot(pos.getX(), pos.getZ() / SolarSystem.ECLIPTIC_COS);
+		info.add(String.format("SpaceBelt: r=%.0f (belt %.0f..%.0f, tilt=%.1f deg)", d, R_INNER, R_OUTER, SolarSystem.ECLIPTIC_TILT_DEG));
 	}
 }

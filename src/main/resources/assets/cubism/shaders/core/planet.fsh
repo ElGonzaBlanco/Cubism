@@ -30,6 +30,19 @@ void main() {
     vec3 normal = excessLen > 1e-4 ? excess / excessLen : faceAxis;
 
     vec3 view = normalize(cubePosition - TextureMat[3].xyz);
+    float hdrScale = max(ColorModulator.w, 1.0);
+    float grazing = 1.0 - clamp(dot(normal, -view), 0.0, 1.0);
+
+    // Negative AtmosphereColor.a marks a self-luminous star (the visitable Sun): always bright with zero night side.
+    if (AtmosphereColor.a < 0.0) {
+        float shimmer = 0.94 + 0.12 * hash3(floor(cubePosition * 0.35));
+        vec3 baseLava = mix(vec3(1.0, 0.62, 0.14), vec3(1.0, 0.96, 0.78), clamp(vertexColor.g * shimmer, 0.0, 1.0));
+        vec3 rim = vec3(1.0, 0.94, 0.68) * (pow(grazing, 2.0) * 0.45);
+        vec3 sunCol = (baseLava * 1.15 + rim) * mix(1.0, hdrScale * 1.5, 0.75);
+        fragColor = vec4(sunCol, smoothstep(0.0, 0.25, ColorModulator.z));
+        return;
+    }
+
     vec3 sunDir = normalize(ModelOffset);
     float ndotl = dot(normal, sunDir);
     float day = smoothstep(-0.22, 0.34, ndotl);
@@ -55,10 +68,8 @@ void main() {
 
     float planetRadius = inner + max(1.0, ColorModulator.y);
     float nearFactor = smoothstep(0.028, 0.15, planetRadius / max(length(TextureMat[3].xyz), 1.0));
-    float grazing = 1.0 - clamp(dot(normal, -view), 0.0, 1.0);
     float blueDom = smoothstep(0.0, 0.25, AtmosphereColor.b - AtmosphereColor.r);
     vec3 limbTint = mix(AtmosphereColor.rgb * 1.18 + vec3(0.14, 0.10, 0.04), vec3(0.46, 0.90, 1.0), blueDom * 0.80);
-    float hdrScale = max(ColorModulator.w, 1.0);
 
     // Warm Rayleigh sunset scattering band along the day-night terminator for atmospheric worlds.
     float terminator = exp(-pow((ndotl + 0.02) * 4.2, 2.0)) * clamp(AtmosphereColor.a, 0.0, 1.0);

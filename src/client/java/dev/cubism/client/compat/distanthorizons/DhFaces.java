@@ -562,7 +562,7 @@ public final class DhFaces {
 			double worldTicks = dev.cubism.space.SolarSystem.worldTicks(mc.level, mc.getTimer().getGameTimeDeltaPartialTick(false));
 			org.joml.Matrix4f rotMat = new org.joml.Matrix4f();
 			for (dev.cubism.space.PlanetRegistry.PlanetEntry planet : dev.cubism.space.PlanetRegistry.all(true)) {
-				if (!planet.visibleFromSpace()) {
+				if (!planet.visibleFromSpace() || planet.sun()) {
 					continue;
 				}
 				SeamLayout planetLayout = SeamLayout.ofClient(planet.dimension());
@@ -585,20 +585,6 @@ public final class DhFaces {
 						vb.draw();
 					}
 				}
-			}
-			com.mojang.blaze3d.vertex.VertexBuffer sunVb = dev.cubism.client.render.CubeSky.sunCubeMesh();
-			if (sunVb != null && !sunVb.isInvalid()) {
-				float sunSpin = (float) ((worldTicks / 120000.0) * Math.PI * 2.0);
-				float sunR = (float) dev.cubism.space.SolarSystem.SUN_RADIUS;
-				SPACE_MVP.set(dhProj).mul(dhMv).translate(
-					(float) (dev.cubism.space.SolarSystem.SUN_CENTER.x - camX),
-					(float) (dev.cubism.space.SolarSystem.SUN_CENTER.y - camY),
-					(float) (dev.cubism.space.SolarSystem.SUN_CENTER.z - camZ)
-				).rotateY(sunSpin).rotateX((float) Math.toRadians(22.0)).rotateZ((float) Math.toRadians(14.0)).scale(sunR);
-				SPACE_MVP.get(SPACE_MAT_BUF);
-				org.lwjgl.opengl.GL20C.glUniformMatrix4fv(spaceDepthUniformMvp, false, SPACE_MAT_BUF);
-				sunVb.bind();
-				sunVb.draw();
 			}
 		} finally {
 			org.lwjgl.opengl.GL30C.glBindVertexArray(prevVao);

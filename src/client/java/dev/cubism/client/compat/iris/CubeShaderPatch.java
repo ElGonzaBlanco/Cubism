@@ -888,6 +888,17 @@ public final class CubeShaderPatch {
 		if (name.endsWith(NETHER_STORM)) {
 			return patchNetherStorm(source);
 		}
+		if (name.endsWith("/lib/atmospherics/fog/caveFactor.glsl")) {
+			// In orbit or cubism:space (including below Y=62 on the inclined ecliptic), never apply underground cave fog.
+			source = source.replace(
+				"        return caveFactor;\n",
+				"""
+				        #ifdef CUBISM
+				            caveFactor *= 1.0 - cubismSpace();
+				        #endif
+				        return caveFactor;
+				""");
+		}
 		if (name.endsWith("/lib/atmospherics/fog/bloomFog.glsl")) {
 			return source.replace("    return 1.0 + bloomFog * bloomFogMult;\n",
 				"""
@@ -967,6 +978,15 @@ public final class CubeShaderPatch {
 				        #if AURORA_STYLE > 0 && defined OVERWORLD && defined CUBISM_CUBE_AURORA
 				            if (cubism_active != 0) color.rgb += GetAuroraBorealisCube(viewPos.xyz, VdotU, dither, lViewPos);
 				        #endif
+				""");
+			// In cubism:space, DH depth contains planet occluders and asteroids already lit radially in mainLighting; skip directional LOD self-shadows.
+			source = source.replace(
+				"                        color.rgb *= 0.5 + 0.5 * GetLODShadows(viewPosLod.xyz, nViewPos, dhDepthTex, dhProjection, dhProjectionInverse, dither);\n",
+				"""
+				                        #ifdef CUBISM
+				                            if (cubism_interplanetary == 0)
+				                        #endif
+				                        color.rgb *= 0.5 + 0.5 * GetLODShadows(viewPosLod.xyz, nViewPos, dhDepthTex, dhProjection, dhProjectionInverse, dither);
 				""");
 			// In the Nether and End, Complementary overwrites color.rgb with the dimension sky color; fade it out in orbit
 			// so the stars and planet mesh rendered in colortex0 show through smoothly.

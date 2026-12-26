@@ -1,6 +1,6 @@
 {
   "dimension": "minecraft:overworld",
-  "orbit_radius": 4000.0,
+  "orbit_radius": 4550.0,
   "orbit_y": 0.0,
   "orbit_period_ticks": 288000.0,
   "orbit_phase_deg": 0.0,
@@ -15,5 +15,6 @@
   "hazard": "none",
   "visible_from_space": true,
   "nether_style": false,
-  "gas_giant": false
+  "gas_giant": false,
+  "sun": false
 }

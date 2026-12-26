@@ -1,0 +1,18 @@
+{
+  "type": "cubism:sun",
+  "generator": {
+    "type": "minecraft:noise",
+    "biome_source": {
+      "type": "minecraft:fixed",
+      "biome": "cubism:solar_photosphere"
+    },
+    "settings": "cubism:seam_sun",
+    "cubism": {
+      "diameter_chunks": 28,
+      "edge_rounding": 2,
+      "spawn_face": "up",
+      "pregen": "off",
+      "extra_item_sources": false
+    }
+  }
+}

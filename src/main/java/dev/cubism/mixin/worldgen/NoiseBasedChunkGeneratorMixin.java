@@ -299,8 +299,9 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 		if (layout == null) {
 			return future;
 		}
-		boolean denseGasCore = ((NoiseBasedChunkGenerator) (Object) this).generatorSettings().value().defaultFluid()
-			.is(dev.cubism.gas.GasFluids.DENSE_GAS_BLOCK.get());
+		var defaultFluid = ((NoiseBasedChunkGenerator) (Object) this).generatorSettings().value().defaultFluid();
+		boolean fluidCore = defaultFluid.is(dev.cubism.gas.GasFluids.DENSE_GAS_BLOCK.get())
+			|| (!layout.nether && defaultFluid.is(Blocks.LAVA));
 		return future.thenApply(chunk -> {
 			if (layout.inSpace(chunk.getPos().getMiddleBlockX(), chunk.getPos().getMiddleBlockZ())) {
 				return chunk;
@@ -308,7 +309,7 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 			if (layout.flat() != null) {
 				fillFlat(chunk, layout, layout.flat());
 			}
-			if (denseGasCore) {
+			if (fluidCore) {
 				cubism$fillSphericBedrockCore(chunk, layout, 10.0);
 			}
 			clearOutsideWedge(chunk, layout);

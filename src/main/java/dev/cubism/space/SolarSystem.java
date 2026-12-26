@@ -12,15 +12,20 @@ import org.joml.Vector3f;
 
 /**
  * Deterministic solar-system kinematics shared by server and client.
- * The central Sun sits at {@link #SUN_CENTER}; planets orbit it in the flat ecliptic (XZ) plane while spinning
- * around their cube diagonal {@code (1, 1, 1)/sqrt(3)} aligned to Solar +Y so every planet's surface day/night
- * matches the exact direction to the central Sun.
+ * The central visitable Sun sits at {@link #SUN_CENTER}; all planets and the Solar Main Asteroid Belt share
+ * a common inclined ecliptic plane tilted by {@link #ECLIPTIC_TILT_DEG} degrees around the X axis while each
+ * orbiting planet spins around its cube diagonal {@code (1, 1, 1)/sqrt(3)} aligned to the ecliptic pole so
+ * surface day/night matches the live direction to the central Sun.
  */
 public final class SolarSystem {
 	public static final Vec3 SUN_CENTER = Vec3.ZERO;
-	public static final double SUN_RADIUS = 280.0;
-	public static final double SUN_CORONA_WARN_RADIUS = 740.0;
-	public static final double SUN_PUSH_RADIUS = 560.0;
+	public static final double SUN_RADIUS = 224.0;
+	public static final double SUN_ROTATION_PERIOD_TICKS = 120000.0;
+	/** Shared inclination of the solar-system ecliptic plane (planets and asteroid belt) in degrees. */
+	public static final double ECLIPTIC_TILT_DEG = 8.0;
+	public static final double ECLIPTIC_TILT_RAD = Math.toRadians(ECLIPTIC_TILT_DEG);
+	public static final double ECLIPTIC_COS = Math.cos(ECLIPTIC_TILT_RAD);
+	public static final double ECLIPTIC_SIN = Math.sin(ECLIPTIC_TILT_RAD);
 
 	public static final double DAY_TICKS = 24000.0;
 	public static final double NOON_TICKS = 6000.0;
@@ -30,6 +35,9 @@ public final class SolarSystem {
 	private static final double INV_SQRT3 = 1.0 / Math.sqrt(3.0);
 	private static final double INV_SQRT6 = 1.0 / Math.sqrt(6.0);
 
+	/** Maps flat ecliptic coordinates -> inclined {@code cubism:space} coordinates (rotationX by {@link #ECLIPTIC_TILT_RAD}). */
+	private static final Matrix3d ECLIPTIC_ROT = new Matrix3d().rotationX(ECLIPTIC_TILT_RAD);
+
 	/** Maps Planet Cube Frame -> Solar Base Frame (V -> +X, AXIS -> +Y, U -> +Z). */
 	private static final Matrix3d Q_DIAG = new Matrix3d()
 		.setRow(0, -INV_SQRT2, 0.0, INV_SQRT2)
@@ -37,6 +45,24 @@ public final class SolarSystem {
 		.setRow(2, -INV_SQRT6, 2.0 * INV_SQRT6, -INV_SQRT6);
 
 	private SolarSystem() {}
+
+	/** Transforms a point or vector from the flat ecliptic plane into the inclined {@code cubism:space} frame. */
+	public static Vec3 eclipticToSpace(double x, double y, double z) {
+		return new Vec3(
+			x,
+			y * ECLIPTIC_COS - z * ECLIPTIC_SIN,
+			y * ECLIPTIC_SIN + z * ECLIPTIC_COS
+		);
+	}
+
+	/** Transforms a point or vector from inclined {@code cubism:space} back into the flat ecliptic plane. */
+	public static Vec3 spaceToEcliptic(double x, double y, double z) {
+		return new Vec3(
+			x,
+			y * ECLIPTIC_COS + z * ECLIPTIC_SIN,
+			-y * ECLIPTIC_SIN + z * ECLIPTIC_COS
+		);
+	}
 
 	/** Unforced world day-time ticks (identical across all dimensions on server and client). */
 	public static double worldTicks(Level level, float partialTicks) {
@@ -55,16 +81,33 @@ public final class SolarSystem {
 	}
 
 	/**
-	 * Orientation matrix {@code R_P(t)} mapping Planet Cube Frame -> Solar System Frame ({@code cubism:space}).
+	 * Orientation matrix {@code R_P(t)} mapping Planet Cube Frame -> inclined Solar System Frame ({@code cubism:space}).
 	 * Satisfies {@code R_P(t) * s_cube(t) = normalize(-C_P(t))} identically for every orbital angle and solar phase.
 	 */
 	public static Matrix3d planetToSpaceMatrix(double orbitAngleRad, double solarDayPhaseRad) {
 		double spinPhi = -orbitAngleRad - solarDayPhaseRad - Math.PI * 0.5;
-		return new Matrix3d().rotationY(spinPhi).mul(Q_DIAG);
+		return new Matrix3d(ECLIPTIC_ROT).rotateY(spinPhi).mul(Q_DIAG);
+	}
+
+	/** Slow axial rotation matrix mapping the central Sun's Cube Frame -> inclined Solar System Frame. */
+	public static Matrix3d sunToSpaceMatrix(double worldTicks) {
+		double sunSpin = (worldTicks / SUN_ROTATION_PERIOD_TICKS) * Math.PI * 2.0;
+		return new Matrix3d(ECLIPTIC_ROT).rotateY(sunSpin);
+	}
+
+	public static Matrix3f sunToSpaceMatrixF(double worldTicks) {
+		return toMatrix3f(sunToSpaceMatrix(worldTicks));
+	}
+
+	public static Quaterniond sunToSpaceQuat(double worldTicks) {
+		return new Quaterniond().setFromNormalized(sunToSpaceMatrix(worldTicks));
 	}
 
 	public static Matrix3f planetToSpaceMatrixF(double orbitAngleRad, double solarDayPhaseRad) {
-		Matrix3d m = planetToSpaceMatrix(orbitAngleRad, solarDayPhaseRad);
+		return toMatrix3f(planetToSpaceMatrix(orbitAngleRad, solarDayPhaseRad));
+	}
+
+	private static Matrix3f toMatrix3f(Matrix3d m) {
 		return new Matrix3f(
 			(float) m.m00, (float) m.m01, (float) m.m02,
 			(float) m.m10, (float) m.m11, (float) m.m12,

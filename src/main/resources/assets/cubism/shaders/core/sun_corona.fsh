@@ -1,11 +1,40 @@
 #version 150
 
-// ColorModulator: x = visibility, y = hdrScale, z = spaceFlare [0..1] (0 on planet, 1 in orbit/space), w = flareIntensity.
+// ColorModulator: x = visibility, y = hdrScale, z = spaceFactor [0..1] (0 on planet, 1 in orbit/space), w = flareIntensity.
 uniform vec4 ColorModulator;
+uniform float SunTime;
 
 in vec2 quadUv;
 
 out vec4 fragColor;
+
+float hash2(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+float noise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash2(i);
+    float b = hash2(i + vec2(1.0, 0.0));
+    float c = hash2(i + vec2(0.0, 1.0));
+    float d = hash2(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float coronaFbm(vec2 p) {
+    float v = 0.0;
+    float amp = 0.5;
+    for (int i = 0; i < 4; i++) {
+        v += amp * noise2(p);
+        p = p * 2.05 + vec2(13.7, 7.3);
+        amp *= 0.5;
+    }
+    return v;
+}
 
 float dither(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -16,55 +45,45 @@ float dither(vec2 p) {
 void main() {
     float vis = ColorModulator.x;
     float hdr = ColorModulator.y;
-    float spaceFlare = clamp(ColorModulator.z, 0.0, 1.0);
+    float spaceFactor = clamp(ColorModulator.z, 0.0, 1.0);
     float intensity = max(ColorModulator.w, 0.0);
     if (vis <= 0.001 || intensity <= 0.001) {
         discard;
     }
 
-    // Quad is stretched wider horizontally (aspect 2.3:1) so the anamorphic streak and silky rays never clip.
-    vec2 radialUv = vec2(quadUv.x * 2.3, quadUv.y);
-    float r = length(radialUv);
-    float radialWindow = 1.0 - smoothstep(0.45, 0.98, r);
-    float xWindow = 1.0 - smoothstep(0.62, 1.0, abs(quadUv.x));
-    float yWindow = 1.0 - smoothstep(0.58, 1.0, abs(quadUv.y));
+    float r = length(quadUv);
+    if (r >= 0.99) {
+        discard;
+    }
 
-    // Silky radial golden bloom aura feeding real HDR bloom
-    float coreFalloff = 1.0 / (r * 5.0 + 1.0);
-    coreFalloff *= coreFalloff;
-    float midGlow = exp(-r * 3.2);
-    float outerBloom = exp(-r * 1.75) * 0.26;
-    float corona = (coreFalloff * 1.25 + midGlow * 0.54 + outerBloom) * radialWindow;
+    // Smooth radial window guarantees zero hard quad edges.
+    float radialWindow = 1.0 - smoothstep(0.38, 0.97, r);
+    radialWindow *= radialWindow;
 
-    // Organic, uneven multi-frequency golden sun rays (no uniform cartoon spokes)
-    float angle = atan(radialUv.y, radialUv.x);
-    float w1 = 0.5 + 0.5 * sin(angle * 7.0  + 0.35);
-    float w2 = 0.5 + 0.5 * sin(angle * 13.0 - 1.15);
-    float w3 = 0.5 + 0.5 * sin(angle * 23.0 + 2.40);
-    float w4 = 0.5 + 0.5 * sin(angle * 37.0 - 0.70);
-    float broadRays = pow(w1 * 0.55 + w2 * 0.45, 2.2);
-    float fineRays  = pow(w2 * 0.38 + w3 * 0.34 + w4 * 0.28, 3.0);
-    float rayMask = (broadRays * 0.55 + fineRays * 0.70) * smoothstep(0.04, 0.16, r) * radialWindow;
-    float rays = rayMask * (exp(-r * 2.25) * 0.65 + exp(-r * 1.35) * 0.25);
+    // Smooth organic solar corona plasma wisps (slowly animated, no camera lens-flare streaks or artificial spikes).
+    vec2 dir = r > 1e-4 ? quadUv / r : vec2(1.0, 0.0);
+    float t = SunTime * 0.35;
+    float wispA = coronaFbm(dir * 3.1 + vec2(t * 0.25, -t * 0.18) + r * 1.4);
+    float wispB = coronaFbm(dir * 5.8 - vec2(t * 0.16, t * 0.22) + r * 2.2);
+    float wisps = smoothstep(0.28, 0.82, wispA * 0.62 + wispB * 0.38);
 
-    // Smooth screen-aligned horizontal anamorphic lens streak in space (off on planet surfaces)
-    float anamorphicGate = smoothstep(0.22, 0.85, spaceFlare);
-    float streakCore = exp(-abs(quadUv.y) * 34.0) * exp(-abs(quadUv.x) * 2.2);
-    float streakHalo = exp(-abs(quadUv.y) * 11.0) * exp(-abs(quadUv.x) * 3.0) * 0.28;
-    float streak = (streakCore + streakHalo) * xWindow * yWindow * anamorphicGate;
+    // Layered thermal emission: intense white-gold chromosphere -> warm golden corona -> soft amber outer veil.
+    float chromosphere = exp(-r * 6.8);
+    float innerCorona  = exp(-r * 3.2) * (0.68 + 0.52 * wisps);
+    float outerVeil    = exp(-r * 1.75) * (0.20 + 0.26 * wisps);
 
-    float coronaScale = mix(0.25, 1.0, spaceFlare);
-    float rayScale = mix(0.04, 0.82, spaceFlare);
+    float haloScale = mix(0.45, 1.0, spaceFactor);
+    float wispScale = mix(0.22, 0.88, spaceFactor);
 
-    vec3 warmGold = vec3(1.0, 0.76, 0.32);
-    vec3 hotCream = vec3(1.0, 0.97, 0.86);
-    vec3 streakCol = mix(vec3(0.64, 0.68, 1.0), vec3(1.0, 0.88, 0.68), exp(-abs(quadUv.x) * 4.2));
+    vec3 deepAmber = vec3(1.0, 0.48, 0.10);
+    vec3 warmGold  = vec3(1.0, 0.80, 0.34);
+    vec3 hotWhite  = vec3(1.0, 0.98, 0.88);
 
-    vec3 col = mix(warmGold, hotCream, clamp(coreFalloff * 1.35, 0.0, 1.0)) * (corona * coronaScale);
-    col += mix(warmGold, hotCream, clamp(exp(-r * 4.0), 0.0, 1.0)) * (rays * rayScale);
-    col += streakCol * (streak * 0.40);
+    vec3 col = hotWhite * (chromosphere * 1.05 * haloScale);
+    col += mix(warmGold, hotWhite, clamp(chromosphere * 1.1, 0.0, 1.0)) * (innerCorona * 0.62 * haloScale);
+    col += mix(deepAmber, warmGold, clamp(wisps, 0.0, 1.0)) * (outerVeil * 0.58 * wispScale);
 
-    col *= vis * intensity * hdr;
+    col *= radialWindow * vis * intensity * hdr;
     float peak = max(col.r, max(col.g, col.b));
     if (peak <= 0.002) {
         discard;

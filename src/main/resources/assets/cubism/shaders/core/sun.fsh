@@ -47,28 +47,16 @@ void main() {
     }
 
     vec3 a = abs(localPos);
-    vec3 n;
     vec2 uv;
-    float axisShade;
     if (a.x >= a.y && a.x >= a.z) {
-        n = vec3(sign(localPos.x), 0.0, 0.0);
         uv = localPos.yz;
-        axisShade = 0.74;
     } else if (a.y >= a.z) {
-        n = vec3(0.0, sign(localPos.y), 0.0);
         uv = localPos.xz;
-        axisShade = 1.0;
     } else {
-        n = vec3(0.0, 0.0, sign(localPos.z));
         uv = localPos.xy;
-        axisShade = 0.52;
     }
 
-    vec3 viewNormal = normalize(mat3(ModelViewMat) * n);
-    float facing = clamp(dot(viewNormal, -normalize(viewPos)), 0.0, 1.0);
-    float shade = clamp(0.45 * axisShade + 0.55 * facing, 0.0, 1.0);
-
-    // Animated convective solar granulation + incandescent plasma ridges (Minecraft-friendly subtle voxel feel).
+    // Purely self-luminous animated convective solar granulation (never darkened by face axis or view angle).
     float t = SunTime;
     vec3 warp = vec3(
         solarFbm(localPos * 2.4 + vec3(t * 0.16, -t * 0.11, t * 0.09)),
@@ -78,22 +66,19 @@ void main() {
     float gran = solarFbm(localPos * 4.2 + warp * 1.35 + vec3(0.0, t * 0.22, 0.0));
     float fine = noise3(floor(localPos * 12.0 + 0.5) * 0.65 + vec3(0.0, floor(t * 1.5) * 0.08, 0.0));
     float plasma = clamp(gran * 0.78 + fine * 0.22, 0.0, 1.0);
-    float hotspot = smoothstep(0.56, 0.86, plasma);
-    float sunspot = smoothstep(0.26, 0.14, gran);
+    float hotspot = smoothstep(0.45, 0.84, plasma);
 
-    vec3 deepOrange = vec3(1.0, 0.36, 0.04);
-    vec3 solarGold  = vec3(1.0, 0.74, 0.20);
-    vec3 whiteHot   = vec3(1.0, 0.98, 0.85);
+    vec3 moltenAmber = vec3(1.0, 0.60, 0.14);
+    vec3 solarGold   = vec3(1.0, 0.87, 0.36);
+    vec3 whiteHot    = vec3(1.0, 0.99, 0.90);
 
-    vec3 col = mix(deepOrange, solarGold, smoothstep(0.20, 0.64, plasma));
-    col = mix(col, whiteHot, clamp(hotspot * 0.68 + pow(shade, 1.35) * 0.26, 0.0, 0.92));
-    col = mix(col, vec3(0.76, 0.22, 0.03), sunspot * 0.52);
+    vec3 col = mix(moltenAmber, solarGold, smoothstep(0.14, 0.62, plasma));
+    col = mix(col, whiteHot, clamp(hotspot * 0.78 + 0.14, 0.0, 0.96));
 
-    // Limb brightening along cube edges for dramatic fiery silhouette.
+    // Bright incandescent rim along cube edges so all six faces stay radiant from every viewing angle.
     float edge = smoothstep(0.76, 1.0, max(abs(uv.x), abs(uv.y)));
-    float fresnel = pow(1.0 - facing, 2.2);
-    col = mix(col, vec3(1.0, 0.92, 0.62), clamp(edge * 0.30 + fresnel * 0.28, 0.0, 0.58));
+    col = mix(col, whiteHot, edge * 0.36);
 
-    float intensity = mix(0.76, 1.18, clamp(shade * 0.58 + hotspot * 0.52, 0.0, 1.0)) * ColorModulator.y;
+    float intensity = mix(1.04, 1.24, hotspot) * ColorModulator.y;
     fragColor = vec4(col * intensity, visibility);
 }

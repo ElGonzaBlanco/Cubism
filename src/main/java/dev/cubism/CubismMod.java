@@ -55,7 +55,13 @@ public class CubismMod {
 		ResourceLocation.fromNamespaceAndPath(MOD_ID, "space")
 	);
 
+	public static final ResourceKey<net.minecraft.world.level.Level> SUN_DIMENSION = ResourceKey.create(
+		Registries.DIMENSION,
+		ResourceLocation.fromNamespaceAndPath(MOD_ID, "sun")
+	);
+
 	public static final ResourceLocation SPACE_EFFECTS = ResourceLocation.fromNamespaceAndPath(MOD_ID, "space");
+	public static final ResourceLocation SUN_EFFECTS = ResourceLocation.fromNamespaceAndPath(MOD_ID, "sun");
 
 	public static final ResourceKey<DimensionType> CUBE_OVERWORLD_TYPE = ResourceKey.create(
 		Registries.DIMENSION_TYPE,

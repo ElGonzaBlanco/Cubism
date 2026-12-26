@@ -1,8 +1,8 @@
 {
   "dimension": "cubism:freezing_planet",
-  "orbit_radius": 8900.0,
+  "orbit_radius": 8000.0,
   "orbit_y": 0.0,
-  "orbit_period_ticks": 864000.0,
+  "orbit_period_ticks": 640000.0,
   "orbit_phase_deg": 135.0,
   "rotation_period_ticks": 18000.0,
   "rotation_phase_deg": 0.0,
@@ -15,5 +15,6 @@
   "hazard": "cold",
   "visible_from_space": true,
   "nether_style": false,
-  "gas_giant": false
+  "gas_giant": false,
+  "sun": false
 }

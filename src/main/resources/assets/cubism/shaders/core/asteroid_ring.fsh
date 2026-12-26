@@ -17,8 +17,10 @@ void main() {
         discard;
     }
 
-    float r = length(ringPosition.xz);
-    float ringPos = (r - 5300.0) / 400.0;
+    // Rotate tilted ecliptic ring position back into flat belt coordinates (8 deg tilt around X).
+    float beltZ = -ringPosition.y * 0.1391731 + ringPosition.z * 0.9902681;
+    float r = length(vec2(ringPosition.x, beltZ));
+    float ringPos = (r - 5600.0) / 1200.0;
     if (ringPos < 0.0 || ringPos > 1.0) {
         discard;
     }

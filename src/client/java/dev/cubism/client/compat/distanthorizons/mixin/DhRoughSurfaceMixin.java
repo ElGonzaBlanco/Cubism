@@ -95,7 +95,7 @@ public abstract class DhRoughSurfaceMixin {
 	@Unique
 	private static boolean cubism$isGasGiant(Level level) {
 		var planet = PlanetRegistry.byDimension(level.dimension(), level.isClientSide());
-		return planet != null && planet.gasGiant();
+		return planet != null && (planet.gasGiant() || planet.sun());
 	}
 
 	@Unique

@@ -139,7 +139,8 @@ public final class PlanetMap {
 		int sea = generator.getSeaLevel();
 		dev.cubism.space.PlanetRegistry.PlanetEntry planetEntry = dev.cubism.space.PlanetRegistry.byDimension(level.dimension(), false);
 		boolean gasGiant = planetEntry != null && planetEntry.gasGiant();
-		int refY = gasGiant ? sea : layout.surfaceY;
+		boolean sun = planetEntry != null && planetEntry.sun();
+		int refY = (gasGiant || sun) ? sea : layout.surfaceY;
 		boolean hasCeiling = layout.nether || level.dimensionType().hasCeiling();
 		boolean ultraWarm = level.dimensionType().ultraWarm();
 		int ceilingY = layout.surfaceY + Math.max(0, layout.openHeight - 8);
@@ -154,15 +155,17 @@ public final class PlanetMap {
 				final int rowOffset = (f * nodes + row) * rowStride;
 				for (int j = 0; j <= CELLS; j++) {
 					int z = Math.round(-layout.radius + 2.0F * layout.radius * j / CELLS);
-					int floor = gasGiant ? sea : generator.getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, level, random);
-					boolean ceilingRoof = hasCeiling && floor >= ceilingY;
+					int floor = (gasGiant || sun) ? sea : generator.getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, level, random);
+					boolean ceilingRoof = !sun && hasCeiling && floor >= ceilingY;
 					boolean fluid = !ceilingRoof && floor <= sea;
 					int top = fluid ? sea : floor;
 					Holder<Biome> biomeHolder = biomes.getNoiseBiome(x >> 2, top >> 2, z >> 2, sampler);
-					int rgb = ceilingRoof
-						? bedrockColor(x, z)
-						: color(biomeHolder, x, z, top - sea, fluid, sea - floor, ultraWarm, hasCeiling, gasGiant);
-					boolean cold = !ceilingRoof && !ultraWarm && !gasGiant && biomeHolder.value().getBaseTemperature() <= COLD;
+					int rgb = sun
+						? solarColor(x, z)
+						: ceilingRoof
+							? bedrockColor(x, z)
+							: color(biomeHolder, x, z, top - sea, fluid, sea - floor, ultraWarm, hasCeiling, gasGiant);
+					boolean cold = !sun && !ceilingRoof && !ultraWarm && !gasGiant && biomeHolder.value().getBaseTemperature() <= COLD;
 					int off = rowOffset + j * BYTES_PER_NODE;
 					short h = ceilingRoof ? 0 : (short) (top - refY);
 					result[off] = (byte) (h >> 8);
@@ -187,6 +190,12 @@ public final class PlanetMap {
 		hash ^= hash >>> 13;
 		int v = 0x34 + ((hash >>> 16) & 0x1F);
 		return (v << 16) | (v << 8) | v;
+	}
+
+	/** Bright molten solar-lava photosphere color for the visitable Sun cube planet. */
+	private static int solarColor(int x, int z) {
+		float wave = 0.5F + 0.5F * Mth.sin(x * 0.09F + Mth.cos(z * 0.07F) * 2.1F) * Mth.cos(z * 0.08F - Mth.sin(x * 0.06F) * 1.9F);
+		return blendRgb(0xFF8C1A, 0xFFF28A, Mth.clamp(wave, 0.0F, 1.0F));
 	}
 
 	/** The color of a node as 0xRRGGBB. */

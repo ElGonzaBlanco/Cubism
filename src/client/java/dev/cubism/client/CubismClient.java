@@ -69,6 +69,20 @@ public class CubismClient {
 					}
 				}
 			);
+			event.register(
+				dev.cubism.CubismMod.SUN_EFFECTS,
+				new net.minecraft.client.renderer.DimensionSpecialEffects.OverworldEffects() {
+					@Override
+					public net.minecraft.world.phys.Vec3 getBrightnessDependentFogColor(net.minecraft.world.phys.Vec3 fogColor, float brightness) {
+						return fogColor;
+					}
+
+					@Override
+					public boolean isFoggyAt(int x, int y) {
+						return false;
+					}
+				}
+			);
 		});
 
 		modEventBus.addListener((net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent event) -> {
@@ -224,6 +238,7 @@ public class CubismClient {
 			SeamClient.layout = level == null ? null : SeamLayout.of(level);
 		};
 
+		NeoForge.EVENT_BUS.addListener(dev.cubism.client.render.OverworldRingView::onRenderStage);
 		if (SeamClient.SABLE) {
 			CubeNetworking.subLevelCrossHandler = dev.cubism.client.compat.sable.SableClientRender::handleCross;
 			CubeNetworking.spaceGhostSyncHandler = dev.cubism.client.compat.sable.SpaceGhostSubLevels::handleSync;

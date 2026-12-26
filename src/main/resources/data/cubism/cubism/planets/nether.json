@@ -1,8 +1,8 @@
 {
   "dimension": "minecraft:the_nether",
-  "orbit_radius": 2000.0,
+  "orbit_radius": 1650.0,
   "orbit_y": 0.0,
-  "orbit_period_ticks": 144000.0,
+  "orbit_period_ticks": 120000.0,
   "orbit_phase_deg": 40.0,
   "rotation_period_ticks": 48000.0,
   "rotation_phase_deg": 0.0,
@@ -15,5 +15,6 @@
   "hazard": "none",
   "visible_from_space": true,
   "nether_style": true,
-  "gas_giant": false
+  "gas_giant": false,
+  "sun": false
 }

@@ -1161,21 +1161,6 @@ public final class SeamSubLevels {
 					} else {
 						dampAng.set(-ang.x * angFactor, -ang.y * angFactor, -ang.z * angFactor);
 					}
-					// Gentle solar-wind repulsion if a ship drifts inside the Sun's inner corona.
-					Vector3d shipPos = subLevel.logicalPose().position();
-					double sx = shipPos.x - SolarSystem.SUN_CENTER.x;
-					double sy = shipPos.y - SolarSystem.SUN_CENTER.y;
-					double sz = shipPos.z - SolarSystem.SUN_CENTER.z;
-					double sunDist = Math.sqrt(sx * sx + sy * sy + sz * sz);
-					if (sunDist < SolarSystem.SUN_PUSH_RADIUS) {
-						double invD = sunDist > 1.0E-3 ? 1.0 / sunDist : 0.0;
-						double push = (14.0 + 48.0 * Mth.clamp((SolarSystem.SUN_PUSH_RADIUS - sunDist) / 120.0, 0.0, 1.0)) * dt;
-						dampLin.add(
-							invD > 0.0 ? sx * invD * push : push,
-							invD > 0.0 ? sy * invD * push : 0.0,
-							invD > 0.0 ? sz * invD * push : 0.0
-						);
-					}
 					pipeline.addLinearAndAngularVelocity(subLevel, dampLin, dampAng);
 				}
 			}
