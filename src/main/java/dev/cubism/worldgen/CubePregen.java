@@ -34,7 +34,9 @@ public final class CubePregen {
 	public static final TicketType<ChunkPos> TICKET = TicketType.create("cubism:pregen", java.util.Comparator.comparingLong(ChunkPos::toLong), 0);
 	private static final int TICKET_RADIUS = 1;
 	/** Chunks with a ticket at one time. More keeps the worker threads busy, but holds more chunks in memory. */
-	private static final int IN_FLIGHT = 192;
+	private static final int IN_FLIGHT = 64;
+	/** Cap on in-flight + unloading chunks so async chunk systems (e.g. C2ME) drain and save instead of OOMing. */
+	private static final int MAX_UNLOADING = 128;
 
 	private static volatile @Nullable Progress progress;
 
@@ -242,12 +244,15 @@ public final class CubePregen {
 			}
 			return false;
 		});
-		while (this.inFlight.size() < IN_FLIGHT && this.next < this.order.length) {
+		while (this.inFlight.size() < IN_FLIGHT
+			&& this.inFlight.size() + this.unloading.size() < MAX_UNLOADING
+			&& this.next < this.order.length) {
 			ChunkPos pos = new ChunkPos(this.order[this.next++]);
 			chunks.addRegionTicket(TICKET, pos, TICKET_RADIUS, pos);
 			this.inFlight.add(pos);
 		}
 		chunks.tick(() -> true, false);
+		chunks.getLightEngine().tryScheduleUpdate();
 		if (!this.inFlight.isEmpty() || !this.unloading.isEmpty() || this.next < this.order.length
 			|| !chunkMap.cubism$pendingUnloads().isEmpty() || !chunkMap.cubism$unloadQueue().isEmpty() || !chunkMap.cubism$toDrop().isEmpty()) {
 			return false;

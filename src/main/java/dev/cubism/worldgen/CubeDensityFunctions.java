@@ -14,6 +14,7 @@ import net.minecraft.world.level.levelgen.synth.NormalNoise;
 
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.Objects;
 
 public final class CubeDensityFunctions {
 	private CubeDensityFunctions() {}
@@ -231,29 +232,175 @@ public final class CubeDensityFunctions {
 		X, Y, Z
 	}
 
-	public record CubeSurfaceNoiseFunction(
-		DensityFunction.NoiseHolder noise,
-		double scale,
-		DensityFunction shiftX,
-		DensityFunction shiftY,
-		DensityFunction shiftZ,
-		int centerY,
-		int radiusBlocks,
-		int rounding,
-		int land,
-		double minVal,
-		double maxVal
-	) implements DensityFunction {
+	/** Shared per-thread 2-way LRU cache keyed by (function identity, roundedCubeSurfacePoint bits); zero per-instance allocation. */
+	private static final ThreadLocal<SurfaceCache> SURFACE_CACHE = ThreadLocal.withInitial(SurfaceCache::new);
+
+	private static final class SurfaceCache {
+		private static final int SIZE = 1024;
+		final double[] surface = new double[3];
+		final Object[] owner = new Object[SIZE];
+		final long[] kx = new long[SIZE];
+		final long[] ky = new long[SIZE];
+		final long[] kz = new long[SIZE];
+		final double[] val = new double[SIZE];
+
+		static int slot(int ownerHash, long bx, long by, long bz) {
+			long h = (ownerHash * 0x517CC1B727220A95L)
+				^ ((bx ^ (bx >>> 32)) * 0x9E3779B97F4A7C15L)
+				^ ((by ^ (by >>> 32)) * 0xBF58476D1CE4E5B9L)
+				^ ((bz ^ (bz >>> 32)) * 0x94D049BB133111EBL);
+			h ^= (h >>> 33);
+			h *= 0xFF51AFD7ED558CCDL;
+			return ((int) (h >>> 54)) & ~1;
+		}
+
+		int find(int s0, Object fn, long bx, long by, long bz) {
+			if (this.owner[s0] == fn && this.kx[s0] == bx && this.ky[s0] == by && this.kz[s0] == bz) {
+				return s0;
+			}
+			int s1 = s0 | 1;
+			if (this.owner[s1] == fn && this.kx[s1] == bx && this.ky[s1] == by && this.kz[s1] == bz) {
+				return s1;
+			}
+			return -1;
+		}
+
+		void put(int s0, Object fn, long bx, long by, long bz, double value) {
+			int s1 = s0 | 1;
+			this.owner[s1] = this.owner[s0];
+			this.kx[s1] = this.kx[s0];
+			this.ky[s1] = this.ky[s0];
+			this.kz[s1] = this.kz[s0];
+			this.val[s1] = this.val[s0];
+			this.owner[s0] = fn;
+			this.kx[s0] = bx;
+			this.ky[s0] = by;
+			this.kz[s0] = bz;
+			this.val[s0] = value;
+		}
+	}
+
+	private static boolean isSurfaceOnly(DensityFunction fn, int centerY, int radiusBlocks, int rounding) {
+		return fn instanceof DensityFunctions.Constant
+			|| (fn instanceof CubeShiftNoiseFunction csn
+				&& csn.centerY == centerY
+				&& csn.radiusBlocks == radiusBlocks
+				&& csn.rounding == rounding);
+	}
+
+	public static final class CubeSurfaceNoiseFunction implements DensityFunction {
+		private final DensityFunction.NoiseHolder noise;
+		private final double scale;
+		private final DensityFunction shiftX;
+		private final DensityFunction shiftY;
+		private final DensityFunction shiftZ;
+		private final int centerY;
+		private final int radiusBlocks;
+		private final int rounding;
+		private final int land;
+		private final double minVal;
+		private final double maxVal;
+		private final boolean continentalness;
+		private final boolean cacheable;
+		private final int hash;
+
+		public CubeSurfaceNoiseFunction(
+			DensityFunction.NoiseHolder noise,
+			double scale,
+			DensityFunction shiftX,
+			DensityFunction shiftY,
+			DensityFunction shiftZ,
+			int centerY,
+			int radiusBlocks,
+			int rounding,
+			int land,
+			double minVal,
+			double maxVal
+		) {
+			this.noise = noise;
+			this.scale = scale;
+			this.shiftX = shiftX;
+			this.shiftY = shiftY;
+			this.shiftZ = shiftZ;
+			this.centerY = centerY;
+			this.radiusBlocks = radiusBlocks;
+			this.rounding = rounding;
+			this.land = land;
+			this.minVal = minVal;
+			this.maxVal = maxVal;
+			var noiseData = noise.noiseData();
+			this.continentalness = noiseData != null
+				&& (noiseData.is(Noises.CONTINENTALNESS) || noiseData.is(Noises.CONTINENTALNESS_LARGE));
+			this.cacheable = isSurfaceOnly(shiftX, centerY, radiusBlocks, rounding)
+				&& isSurfaceOnly(shiftY, centerY, radiusBlocks, rounding)
+				&& isSurfaceOnly(shiftZ, centerY, radiusBlocks, rounding);
+			this.hash = Objects.hash(noise, scale, shiftX, shiftY, shiftZ, centerY, radiusBlocks, rounding, land, minVal, maxVal);
+		}
+
+		public DensityFunction.NoiseHolder noise() { return this.noise; }
+		public double scale() { return this.scale; }
+		public DensityFunction shiftX() { return this.shiftX; }
+		public DensityFunction shiftY() { return this.shiftY; }
+		public DensityFunction shiftZ() { return this.shiftZ; }
+		public int centerY() { return this.centerY; }
+		public int radiusBlocks() { return this.radiusBlocks; }
+		public int rounding() { return this.rounding; }
+		public int land() { return this.land; }
+		public double minVal() { return this.minVal; }
+		public double maxVal() { return this.maxVal; }
+
+		@Override
+		public boolean equals(Object o) {
+			if (this == o) return true;
+			if (!(o instanceof CubeSurfaceNoiseFunction that)) return false;
+			return Double.compare(this.scale, that.scale) == 0
+				&& this.centerY == that.centerY
+				&& this.radiusBlocks == that.radiusBlocks
+				&& this.rounding == that.rounding
+				&& this.land == that.land
+				&& Double.compare(this.minVal, that.minVal) == 0
+				&& Double.compare(this.maxVal, that.maxVal) == 0
+				&& Objects.equals(this.noise, that.noise)
+				&& Objects.equals(this.shiftX, that.shiftX)
+				&& Objects.equals(this.shiftY, that.shiftY)
+				&& Objects.equals(this.shiftZ, that.shiftZ);
+		}
+
+		@Override
+		public int hashCode() {
+			return this.hash;
+		}
+
 		@Override
 		public double compute(FunctionContext ctx) {
-			double[] surface = new double[3];
+			SurfaceCache sc = SURFACE_CACHE.get();
+			double[] surface = sc.surface;
 			CubePlanetMath.roundedCubeSurfacePoint(ctx.blockX(), ctx.blockY() - this.centerY, ctx.blockZ(), this.radiusBlocks, this.rounding, surface);
-			double nx = surface[0] * this.scale + this.shiftX.compute(ctx);
-			double ny = surface[1] * this.scale + this.shiftY.compute(ctx);
-			double nz = surface[2] * this.scale + this.shiftZ.compute(ctx);
+			double sx = surface[0];
+			double sy = surface[1];
+			double sz = surface[2];
+			if (this.cacheable) {
+				long bx = Double.doubleToRawLongBits(sx);
+				long by = Double.doubleToRawLongBits(sy);
+				long bz = Double.doubleToRawLongBits(sz);
+				int s0 = SurfaceCache.slot(System.identityHashCode(this), bx, by, bz);
+				int hit = sc.find(s0, this, bx, by, bz);
+				if (hit >= 0) {
+					return sc.val[hit];
+				}
+				double result = evaluate(ctx, sx, sy, sz);
+				sc.put(s0, this, bx, by, bz, result);
+				return result;
+			}
+			return evaluate(ctx, sx, sy, sz);
+		}
+
+		private double evaluate(FunctionContext ctx, double sx, double sy, double sz) {
+			double nx = sx * this.scale + this.shiftX.compute(ctx);
+			double ny = sy * this.scale + this.shiftY.compute(ctx);
+			double nz = sz * this.scale + this.shiftZ.compute(ctx);
 			double value = this.noise.getValue(nx, ny, nz);
-			boolean continentalness = this.noise.noiseData().is(Noises.CONTINENTALNESS) || this.noise.noiseData().is(Noises.CONTINENTALNESS_LARGE);
-			return continentalness ? CubeDensityFunctions.land(value, this.land) + edgeLandBias(surface, this.radiusBlocks, this.rounding) : value;
+			return this.continentalness ? CubeDensityFunctions.land(value, this.land) + edgeLandBias(sx, sy, sz, this.radiusBlocks, this.rounding) : value;
 		}
 
 		@Override
@@ -266,8 +413,12 @@ public final class CubeDensityFunctions {
 			DensityFunction nx = this.shiftX.mapAll(visitor);
 			DensityFunction ny = this.shiftY.mapAll(visitor);
 			DensityFunction nz = this.shiftZ.mapAll(visitor);
+			DensityFunction.NoiseHolder vn = visitor.visitNoise(this.noise);
+			if (vn == this.noise && nx == this.shiftX && ny == this.shiftY && nz == this.shiftZ) {
+				return visitor.apply(this);
+			}
 			return visitor.apply(new CubeSurfaceNoiseFunction(
-				visitor.visitNoise(this.noise), this.scale, nx, ny, nz, this.centerY, this.radiusBlocks, this.rounding, this.land, this.minVal, this.maxVal
+				vn, this.scale, nx, ny, nz, this.centerY, this.radiusBlocks, this.rounding, this.land, this.minVal, this.maxVal
 			));
 		}
 
@@ -306,36 +457,88 @@ public final class CubeDensityFunctions {
 	private static final float EDGE_LAND_BIAS = 0.0f;
 	private static final int EDGE_LAND_WIDTH = 48;
 
-	private static float edgeLandBias(double[] surface, double r, int rounding) {
-		double ax = Math.abs(surface[0]);
-		double ay = Math.abs(surface[1]);
-		double az = Math.abs(surface[2]);
+	private static float edgeLandBias(double sx, double sy, double sz, double r, int rounding) {
+		double ax = Math.abs(sx);
+		double ay = Math.abs(sy);
+		double az = Math.abs(sz);
 		double second = Math.max(Math.min(ax, ay), Math.min(Math.max(ax, ay), az));
 		double width = rounding + EDGE_LAND_WIDTH;
 		double t = Mth.clamp(1.0 - (r - second) / width, 0.0, 1.0);
 		return (float) (EDGE_LAND_BIAS * t * t * (3.0 - 2.0 * t));
 	}
 
-	public record CubeShiftNoiseFunction(
-		DensityFunction.NoiseHolder offsetNoise,
-		ShiftAxis axis,
-		int centerY,
-		int radiusBlocks,
-		int rounding
-	) implements DensityFunction {
+	public static final class CubeShiftNoiseFunction implements DensityFunction {
+		private final DensityFunction.NoiseHolder offsetNoise;
+		private final ShiftAxis axis;
+		private final int centerY;
+		private final int radiusBlocks;
+		private final int rounding;
+		private final int hash;
+
+		public CubeShiftNoiseFunction(
+			DensityFunction.NoiseHolder offsetNoise,
+			ShiftAxis axis,
+			int centerY,
+			int radiusBlocks,
+			int rounding
+		) {
+			this.offsetNoise = offsetNoise;
+			this.axis = axis;
+			this.centerY = centerY;
+			this.radiusBlocks = radiusBlocks;
+			this.rounding = rounding;
+			this.hash = Objects.hash(offsetNoise, axis, centerY, radiusBlocks, rounding);
+		}
+
+		public DensityFunction.NoiseHolder offsetNoise() { return this.offsetNoise; }
+		public ShiftAxis axis() { return this.axis; }
+		public int centerY() { return this.centerY; }
+		public int radiusBlocks() { return this.radiusBlocks; }
+		public int rounding() { return this.rounding; }
+
+		@Override
+		public boolean equals(Object o) {
+			if (this == o) return true;
+			if (!(o instanceof CubeShiftNoiseFunction that)) return false;
+			return this.axis == that.axis
+				&& this.centerY == that.centerY
+				&& this.radiusBlocks == that.radiusBlocks
+				&& this.rounding == that.rounding
+				&& Objects.equals(this.offsetNoise, that.offsetNoise);
+		}
+
+		@Override
+		public int hashCode() {
+			return this.hash;
+		}
+
 		@Override
 		public double compute(FunctionContext ctx) {
-			double[] surface = new double[3];
+			SurfaceCache sc = SURFACE_CACHE.get();
+			double[] surface = sc.surface;
 			CubePlanetMath.roundedCubeSurfacePoint(ctx.blockX(), ctx.blockY() - this.centerY, ctx.blockZ(), this.radiusBlocks, this.rounding, surface);
-			double sx = surface[0] * 0.25;
-			double sy = surface[1] * 0.25;
-			double sz = surface[2] * 0.25;
+			double x = surface[0];
+			double y = surface[1];
+			double z = surface[2];
+			long bx = Double.doubleToRawLongBits(x);
+			long by = Double.doubleToRawLongBits(y);
+			long bz = Double.doubleToRawLongBits(z);
+			int s0 = SurfaceCache.slot(System.identityHashCode(this), bx, by, bz);
+			int hit = sc.find(s0, this, bx, by, bz);
+			if (hit >= 0) {
+				return sc.val[hit];
+			}
+			double sx = x * 0.25;
+			double sy = y * 0.25;
+			double sz = z * 0.25;
 			double raw = switch (this.axis) {
 				case X -> this.offsetNoise.getValue(sx, sy, sz);
 				case Y -> this.offsetNoise.getValue(sy, sz, sx);
 				case Z -> this.offsetNoise.getValue(sz, sx, sy);
 			};
-			return raw * 4.0;
+			double result = raw * 4.0;
+			sc.put(s0, this, bx, by, bz, result);
+			return result;
 		}
 
 		@Override
@@ -345,7 +548,11 @@ public final class CubeDensityFunctions {
 
 		@Override
 		public DensityFunction mapAll(Visitor visitor) {
-			return visitor.apply(new CubeShiftNoiseFunction(visitor.visitNoise(this.offsetNoise), this.axis, this.centerY, this.radiusBlocks, this.rounding));
+			DensityFunction.NoiseHolder vn = visitor.visitNoise(this.offsetNoise);
+			if (vn == this.offsetNoise) {
+				return visitor.apply(this);
+			}
+			return visitor.apply(new CubeShiftNoiseFunction(vn, this.axis, this.centerY, this.radiusBlocks, this.rounding));
 		}
 
 		@Override

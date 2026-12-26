@@ -8,13 +8,16 @@ import dev.cubism.debug.LoadTrace;
 import dev.cubism.worldgen.CubePregen;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.LevelLoadingScreen;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.progress.StoringChunkProgressListener;
+import net.minecraft.util.Mth;
 import org.jspecify.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * While a new cube world of this game pre-generates, the loading screen draws the cube in place of the square map
@@ -55,6 +58,15 @@ public abstract class LevelLoadingScreenMixin {
 	private static CubePregen.@Nullable Progress cubism$pregen() {
 		CubePregen.Progress progress = CubePregen.progress();
 		return progress != null && progress.pregenTotal > 0 ? progress : null;
+	}
+
+	@Inject(method = "getFormattedProgress", at = @At("HEAD"), cancellable = true)
+	private void cubism$pregenProgress(CallbackInfoReturnable<Component> cir) {
+		CubePregen.Progress progress = cubism$pregen();
+		if (progress != null && !progress.pregenFinished) {
+			int pct = Mth.clamp(progress.pregenDone * 100 / progress.pregenTotal, 0, 100);
+			cir.setReturnValue(Component.translatable("loading.progress", pct));
+		}
 	}
 
 	@Inject(method = "render", at = @At("HEAD"))

@@ -55,8 +55,15 @@ public abstract class SodiumWorldRendererMixin {
 		if (SeamClient.layout == null) {
 			return;
 		}
-		SeamFaces.destroyAllBut(this.renderSectionManager);
-		this.renderSectionManager = null;
+		RenderSectionManager prev = this.renderSectionManager;
+		SeamFaces.destroyAllBut(prev);
+		if (prev != null) {
+			try {
+				prev.destroy();
+			} catch (IllegalStateException ignored) {
+			}
+			this.renderSectionManager = null;
+		}
 		boolean useTranslucencySorting = !PlatformRuntimeInformation.getInstance().isDevelopmentEnvironment()
 			|| SodiumClientMod.options().debug.terrainSortingEnabled;
 		SortBehavior sort = useTranslucencySorting ? SortBehavior.DYNAMIC_DEFER_NEARBY_ZERO_FRAMES : SortBehavior.OFF;

@@ -123,7 +123,7 @@ public abstract class MinecraftServerMixin {
 		LoadTrace.event("server: pre-generation start, " + pregen.total() + " columns");
 		CubePregen.unsyncedWrites = true;
 		try {
-			while (!pregen.tick() || !allPlanets.isDone()) {
+			while (!pregen.tick()) {
 				if (!this.isRunning()) {
 					return;
 				}
@@ -133,7 +133,7 @@ public abstract class MinecraftServerMixin {
 				}
 				if (Util.getMillis() - lastLog > 5000L) {
 					lastLog = Util.getMillis();
-					cubism$LOGGER.info("Generated {} of {} chunk columns", pregen.done(), pregen.total());
+					cubism$LOGGER.info("Generated {} of {} chunk columns ({} unloaded)", pregen.ready(), pregen.total(), pregen.done());
 				}
 				this.nextTickTimeNanos = Util.getNanos() + 10_000_000L;
 				this.waitUntilNextTick();

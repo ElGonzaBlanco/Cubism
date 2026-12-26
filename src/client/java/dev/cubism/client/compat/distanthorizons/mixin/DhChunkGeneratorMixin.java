@@ -29,7 +29,15 @@ public abstract class DhChunkGeneratorMixin {
 		EDhApiWorldGenerationStep targetStep, ExecutorService worldGeneratorThreadPool,
 		Consumer<IChunkWrapper> resultConsumer, CallbackInfoReturnable<CompletableFuture<Void>> cir
 	) {
+		if (dev.cubism.worldgen.CubePregen.unsyncedWrites) {
+			cir.setReturnValue(CompletableFuture.completedFuture(null));
+			return;
+		}
 		if (this.globalParams != null && this.globalParams.mcServerLevel != null) {
+			if (dev.cubism.space.PlanetRegistry.isSpace(this.globalParams.mcServerLevel)) {
+				cir.setReturnValue(CompletableFuture.completedFuture(null));
+				return;
+			}
 			var planet = dev.cubism.space.PlanetRegistry.byDimension(this.globalParams.mcServerLevel.dimension(), false);
 			if (planet != null && planet.gasGiant()) {
 				cir.setReturnValue(CompletableFuture.completedFuture(null));

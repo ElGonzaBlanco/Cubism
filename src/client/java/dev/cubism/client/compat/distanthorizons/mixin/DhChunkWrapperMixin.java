@@ -32,7 +32,10 @@ public abstract class DhChunkWrapperMixin {
 	@Shadow @Final private ILevelWrapper wrappedLevel;
 	@Unique private SeamLayout cubism$layout;
 	@Unique private boolean cubism$layoutResolved;
-	@Unique private final BlockPos.MutableBlockPos cubism$mpos = new BlockPos.MutableBlockPos();
+	@Unique private boolean cubism$allAir;
+	@Unique private int cubism$wedgeSafeY = Integer.MAX_VALUE;
+	@Unique private static final ThreadLocal<BlockPos.MutableBlockPos> CUBISM$MPOS =
+		ThreadLocal.withInitial(BlockPos.MutableBlockPos::new);
 
 	@Inject(method = "getBlockState(III)Lcom/seibel/distanthorizons/core/wrapperInterfaces/block/IBlockStateWrapper;", at = @At("HEAD"), cancellable = true)
 	private void cubism$mirrorOutsideWedge(int relX, int relY, int relZ, CallbackInfoReturnable<IBlockStateWrapper> cir) {
@@ -61,16 +64,44 @@ public abstract class DhChunkWrapperMixin {
 	private IBlockStateWrapper cubism$outsideWedge(int relX, int relY, int relZ) {
 		if (!this.cubism$layoutResolved) {
 			Object mcLevel = this.wrappedLevel != null ? this.wrappedLevel.getWrappedMcObject() : null;
-			this.cubism$layout = mcLevel instanceof Level level ? SeamLayout.of(level) : null;
+			SeamLayout resolved = mcLevel instanceof Level level ? SeamLayout.of(level) : null;
+			this.cubism$layout = resolved;
+			if (resolved != null) {
+				int x0 = this.chunkPos.getMinBlockX();
+				int x1 = x0 + 15;
+				int z0 = this.chunkPos.getMinBlockZ();
+				int z1 = z0 + 15;
+				if (!resolved.inRegion(x0, z0) && !resolved.inRegion(x1, z1)) {
+					this.cubism$allAir = true;
+				} else if (resolved.inRegion(x0, z0) && resolved.inRegion(x1, z1)) {
+					int f0 = resolved.faceIndexAt(x0);
+					if (f0 == resolved.faceIndexAt(x1)) {
+						int ox = resolved.offsetX(f0);
+						int maxLat = Math.max(
+							Math.max(Math.abs(x0 - ox), Math.abs(x1 - ox)),
+							Math.max(Math.abs(z0), Math.abs(z1))
+						);
+						if (maxLat <= resolved.radius + resolved.openHeight) {
+							this.cubism$wedgeSafeY = resolved.centerY + maxLat + 1;
+						}
+					}
+				}
+			}
 			this.cubism$layoutResolved = true;
 		}
 		SeamLayout layout = this.cubism$layout;
 		if (layout == null) {
 			return null;
 		}
+		if (this.cubism$allAir || relY > layout.surfaceY + layout.openHeight) {
+			return BlockStateWrapper_neoforge.AIR;
+		}
+		if (relY >= this.cubism$wedgeSafeY) {
+			return null;
+		}
 		int x = this.chunkPos.getMinBlockX() + relX;
 		int z = this.chunkPos.getMinBlockZ() + relZ;
-		if (relY > layout.surfaceY + layout.openHeight || !layout.inRegion(x, z)) {
+		if (!layout.inRegion(x, z)) {
 			return BlockStateWrapper_neoforge.AIR;
 		}
 		int ox = layout.offsetX(layout.faceIndexAt(x));
@@ -90,14 +121,14 @@ public abstract class DhChunkWrapperMixin {
 		if (my < this.chunk.getMinBuildHeight() || my >= this.chunk.getMaxBuildHeight() || !layout.insideWedge(mx, my, mz)) {
 			return BlockStateWrapper_neoforge.AIR;
 		}
-		BlockPos.MutableBlockPos mpos = this.cubism$mpos.set(mx, my, mz);
+		BlockPos.MutableBlockPos mpos = CUBISM$MPOS.get().set(mx, my, mz);
 		BlockState state = null;
 		if ((mx >> 4) == this.chunkPos.getX() && (mz >> 4) == this.chunkPos.getZ()) {
 			state = this.chunk.getBlockState(mpos);
 		} else if (this.chunk instanceof LevelChunk lc) {
-			Level level = lc.getLevel();
-			if (level.hasChunk(mx >> 4, mz >> 4)) {
-				state = level.getBlockState(mpos);
+			LevelChunk neighbor = lc.getLevel().getChunkSource().getChunkNow(mx >> 4, mz >> 4);
+			if (neighbor != null) {
+				state = neighbor.getBlockState(mpos);
 			}
 		}
 		if (state == null || (!state.canOcclude() && state.getFluidState().isEmpty())) {

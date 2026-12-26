@@ -34,17 +34,17 @@ public abstract class DhClientLevelModuleMixin {
 
 	@Inject(method = "OnDataSourceUpdated(Lcom/seibel/distanthorizons/core/dataObjects/fullData/sources/FullDataSourceV2;)V", at = @At("RETURN"))
 	private void cubism$onDataSourceUpdated(FullDataSourceV2 data, CallbackInfo ci) {
-		DhFaces.onDataSourceUpdated(data);
+		DhFaces.onDataSourceUpdated(this.clientLevel, data);
 	}
 
 	@Inject(method = "reloadPos", at = @At("RETURN"))
 	private void cubism$reloadPos(long pos, CallbackInfo ci) {
-		DhFaces.reloadPos(pos);
+		DhFaces.reloadPos(this.clientLevel, pos);
 	}
 
 	@Inject(method = "clearRenderCache", at = @At("HEAD"))
 	private void cubism$clearRenderCache(boolean clearAll, CallbackInfo ci) {
-		DhFaces.clearRenderCache(clearAll);
+		DhFaces.clearRenderCache(this.clientLevel, clearAll);
 	}
 
 	@Inject(method = "stopRenderer", at = @At("RETURN"))

@@ -53,8 +53,8 @@ public final class SpaceChunkGenerator extends ChunkGenerator {
 
 	public static final double R_INNER = AsteroidBeltLayout.R_INNER;
 	public static final double R_OUTER = AsteroidBeltLayout.R_OUTER;
-	private static final int MIN_Y = -2032;
-	private static final int GEN_DEPTH = 4064;
+	private static final int MIN_Y = -1024;
+	private static final int GEN_DEPTH = 2048;
 	private static final int CHUNK_REJECT_MARGIN = 32;
 	public static final ResourceLocation ASTEROID_RANDOM_ID = ResourceLocation.fromNamespaceAndPath(CubismMod.MOD_ID, "asteroid_belt");
 

@@ -6,6 +6,7 @@ import com.seibel.distanthorizons.api.interfaces.render.renderDef.IDhApiTerrainR
 import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiRenderParam;
 import com.seibel.distanthorizons.api.objects.math.DhApiMat4f;
 import com.seibel.distanthorizons.common.wrappers.McObjectConverter_neoforge;
+import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.dataObjects.fullData.sources.FullDataSourceV2;
 import com.seibel.distanthorizons.core.file.fullDatafile.V2.FullDataSourceProviderV2;
 import com.seibel.distanthorizons.core.level.ClientLevelModule.ClientRenderState;
@@ -25,6 +26,7 @@ import dev.cubism.cube.SeamLayout;
 import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Vector3d;
@@ -92,6 +94,10 @@ public final class DhFaces {
 		secondaryRender = false;
 	}
 
+	private static boolean dhRenderingEnabled() {
+		return Boolean.TRUE.equals(Config.Client.quickEnableRendering.get());
+	}
+
 	/**
 	 * Swaps DH's active {@link ClientRenderState} to the camera face's persistent state so crossing a seam
 	 * never destroys or resets any face's quadtree or built VBOs.
@@ -101,7 +107,7 @@ public final class DhFaces {
 		boolean usePlayerPos
 	) {
 		SeamLayout layout = SeamClient.layout;
-		if (layout == null || level == null || dataProvider == null) {
+		if (layout == null || level == null || dataProvider == null || !dhRenderingEnabled()) {
 			return;
 		}
 		ClientRenderState current = stateRef.get();
@@ -175,6 +181,16 @@ public final class DhFaces {
 		if (layout == null || level == null || dataProvider == null || primaryState == null) {
 			return;
 		}
+		if (!dhRenderingEnabled()) {
+			if (ownerLevel == level) {
+				closeAllExcept(primaryState);
+				ownerLevel = null;
+			}
+			return;
+		}
+		if (ownerLevel != null && ownerLevel != level) {
+			return;
+		}
 		Vec3 cam = refPos(true);
 		int primary = layout.regionOfX(Mth.floor(cam.x));
 		int viewDiameter = ClientRenderState.getViewDiameterInBlocks();
@@ -186,17 +202,21 @@ public final class DhFaces {
 			ClientRenderState state = STATES[f];
 			if (state != null && state.viewDiameterInBlocks != viewDiameter) {
 				state.close();
+				STATES[f] = null;
 				state = null;
+			}
+			int[] m = layout.motion(f, primary);
+			boolean visible = (m[4] != -1 || SeamClient.seesOpposite(layout, cam, viewDiameter * 0.5))
+				&& !SeamClient.faceHidden(layout, cam, f);
+			if (state == null && !visible) {
+				continue;
 			}
 			boolean created = state == null;
 			if (created) {
 				state = new ClientRenderState(level, dataProvider);
 				STATES[f] = state;
 			}
-			int[] m = layout.motion(f, primary);
-			boolean visible = (m[4] != -1 || SeamClient.seesOpposite(layout, cam, state.viewDiameterInBlocks * 0.5))
-				&& !SeamClient.faceHidden(layout, cam, f);
-			if (!created && !visible && ((tickCount + f) & 7) != 0) {
+			if (!created && !visible && ((tickCount + f) & 31) != 0) {
 				continue;
 			}
 			Vector3d p = foldedCamera(m, cam);
@@ -204,11 +224,14 @@ public final class DhFaces {
 		}
 	}
 
-	public static synchronized void onDataSourceUpdated(FullDataSourceV2 data) {
-		reloadPos(data.getPos());
+	public static synchronized void onDataSourceUpdated(IDhClientLevel level, FullDataSourceV2 data) {
+		reloadPos(level, data.getPos());
 	}
 
-	public static synchronized void reloadPos(long pos) {
+	public static synchronized void reloadPos(IDhClientLevel level, long pos) {
+		if (ownerLevel != null && level != null && ownerLevel != level) {
+			return;
+		}
 		SeamLayout layout = SeamClient.layout;
 		if (layout == null) {
 			for (ClientRenderState state : STATES) {
@@ -237,7 +260,10 @@ public final class DhFaces {
 		}
 	}
 
-	public static synchronized void clearRenderCache(boolean clearAll) {
+	public static synchronized void clearRenderCache(IDhClientLevel level, boolean clearAll) {
+		if (ownerLevel != null && level != null && ownerLevel != level) {
+			return;
+		}
 		for (ClientRenderState state : STATES) {
 			if (state != null) {
 				state.quadtree.clearRenderDataCache(clearAll);
@@ -245,9 +271,14 @@ public final class DhFaces {
 		}
 	}
 
-	public static DhBlockPos2D nextGenerationTarget() {
+	public static DhBlockPos2D nextGenerationTarget(Level targetLevel) {
+		if (!dhRenderingEnabled() || targetLevel == null) {
+			return null;
+		}
 		SeamLayout layout = SeamClient.layout;
-		if (layout == null) {
+		var clientLevel = Minecraft.getInstance().level;
+		if (layout == null || clientLevel == null || !clientLevel.dimension().equals(targetLevel.dimension())
+			|| SeamLayout.of(targetLevel) == null) {
 			return null;
 		}
 		Vec3 cam = refPos(true);
@@ -459,6 +490,10 @@ public final class DhFaces {
 
 	private static int spaceDepthProgram = -1;
 	private static int spaceDepthUniformMvp = -1;
+	private static final Matrix4f SPACE_MV = new Matrix4f();
+	private static final Matrix4f SPACE_PROJ = new Matrix4f();
+	private static final Matrix4f SPACE_MVP = new Matrix4f();
+	private static final float[] SPACE_MAT_BUF = new float[16];
 
 	private static boolean ensureSpaceDepthProgram() {
 		if (spaceDepthProgram > 0) {
@@ -504,8 +539,8 @@ public final class DhFaces {
 		if (mc.level == null || !dev.cubism.space.PlanetRegistry.isSpace(mc.level) || !ensureSpaceDepthProgram()) {
 			return;
 		}
-		Matrix4f dhMv = new Matrix4f().set(param.dhModelViewMatrix.getValuesAsArray()).transpose();
-		Matrix4f dhProj = new Matrix4f().set(param.dhProjectionMatrix.getValuesAsArray()).transpose();
+		Matrix4f dhMv = SPACE_MV.set(param.dhModelViewMatrix.getValuesAsArray()).transpose();
+		Matrix4f dhProj = SPACE_PROJ.set(param.dhProjectionMatrix.getValuesAsArray()).transpose();
 		double camX = param.exactCameraPosition.x;
 		double camY = param.exactCameraPosition.y;
 		double camZ = param.exactCameraPosition.z;
@@ -523,7 +558,6 @@ public final class DhFaces {
 		GL11C.glDepthMask(true);
 		GL11C.glEnable(GL11C.GL_CULL_FACE);
 		org.lwjgl.opengl.GL20C.glUseProgram(spaceDepthProgram);
-		float[] matBuf = new float[16];
 		try {
 			for (dev.cubism.space.PlanetRegistry.PlanetEntry planet : dev.cubism.space.PlanetRegistry.all(true)) {
 				if (!planet.visibleFromSpace()) {
@@ -534,13 +568,13 @@ public final class DhFaces {
 				if (faces == null || planetLayout == null) {
 					continue;
 				}
-				Matrix4f mvp = new Matrix4f(dhProj).mul(dhMv).translate(
+				SPACE_MVP.set(dhProj).mul(dhMv).translate(
 					(float) (planet.centerX() - camX),
 					(float) (planet.centerY() - camY),
 					(float) (planet.centerZ() - camZ)
 				);
-				mvp.get(matBuf);
-				org.lwjgl.opengl.GL20C.glUniformMatrix4fv(spaceDepthUniformMvp, false, matBuf);
+				SPACE_MVP.get(SPACE_MAT_BUF);
+				org.lwjgl.opengl.GL20C.glUniformMatrix4fv(spaceDepthUniformMvp, false, SPACE_MAT_BUF);
 				for (com.mojang.blaze3d.vertex.VertexBuffer vb : faces) {
 					if (vb != null && !vb.isInvalid()) {
 						vb.bind();

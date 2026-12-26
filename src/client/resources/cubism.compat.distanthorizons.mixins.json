@@ -9,6 +9,7 @@
 		"DhChunkWrapperMixin",
 		"DhClientLevelMixin",
 		"DhClientLevelModuleMixin",
+		"DhDimensionTypeMixin",
 		"DhGlShaderMixin",
 		"DhLodRendererMixin",
 		"DhRenderBufferHandlerMixin",

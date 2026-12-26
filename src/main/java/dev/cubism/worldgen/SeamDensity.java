@@ -94,12 +94,48 @@ public final class SeamDensity {
 			|| fn instanceof CubeDensityFunctions.CubeCoreFloorFunction;
 	}
 
+	private static final ThreadLocal<MutablePointContext> POINT = ThreadLocal.withInitial(MutablePointContext::new);
+
+	private static final class MutablePointContext implements DensityFunction.FunctionContext {
+		int x;
+		int y;
+		int z;
+		final int[] scratch = new int[3];
+
+		@Override
+		public int blockX() {
+			return this.x;
+		}
+
+		@Override
+		public int blockY() {
+			return this.y;
+		}
+
+		@Override
+		public int blockZ() {
+			return this.z;
+		}
+	}
+
 	record ToCube(DensityFunction input, SeamLayout layout) implements DensityFunction {
 		@Override
 		public double compute(FunctionContext context) {
-			int[] cube = new int[3];
-			this.layout.toCube(this.layout.faceIndexAt(context.blockX()), context.blockX(), context.blockY(), context.blockZ(), cube);
-			return this.input.compute(new SinglePointContext(cube[0], cube[1], cube[2]));
+			MutablePointContext pt = POINT.get();
+			int[] cube = pt.scratch;
+			int bx = context.blockX();
+			this.layout.toCube(this.layout.faceIndexAt(bx), bx, context.blockY(), context.blockZ(), cube);
+			int prevX = pt.x, prevY = pt.y, prevZ = pt.z;
+			pt.x = cube[0];
+			pt.y = cube[1];
+			pt.z = cube[2];
+			try {
+				return this.input.compute(pt);
+			} finally {
+				pt.x = prevX;
+				pt.y = prevY;
+				pt.z = prevZ;
+			}
 		}
 
 		@Override
@@ -110,7 +146,7 @@ public final class SeamDensity {
 		@Override
 		public DensityFunction mapAll(Visitor visitor) {
 			DensityFunction next = this.input.mapAll(visitor);
-			return next == this.input ? this : new ToCube(next, this.layout);
+			return visitor.apply(next == this.input ? this : new ToCube(next, this.layout));
 		}
 
 		@Override
@@ -137,24 +173,36 @@ public final class SeamDensity {
 			int x = context.blockX();
 			int y = context.blockY();
 			int z = context.blockZ();
-			int[] cube = new int[3];
-			this.layout.toCube(this.layout.faceIndexAt(x), x, y, z, cube);
-			int[] relative = {cube[0], cube[1] - this.layout.centerY, cube[2]};
-			int largest = Math.max(Math.abs(relative[0]), Math.max(Math.abs(relative[1]), Math.abs(relative[2])));
-			int[] storage = new int[3];
+			MutablePointContext pt = POINT.get();
+			int[] scratch = pt.scratch;
+			this.layout.toCube(this.layout.faceIndexAt(x), x, y, z, scratch);
+			int cx = scratch[0], cy = scratch[1], cz = scratch[2];
+			int rx = cx, ry = cy - this.layout.centerY, rz = cz;
+			int largest = Math.max(Math.abs(rx), Math.max(Math.abs(ry), Math.abs(rz)));
 			double sum = 0.0;
 			int weights = 0;
-			for (int axis = 0; axis < 3; axis++) {
-				int weight = BLEND - (largest - Math.abs(relative[axis]));
-				if (weight <= 0) {
-					continue;
+			int prevX = pt.x, prevY = pt.y, prevZ = pt.z;
+			try {
+				for (int axis = 0; axis < 3; axis++) {
+					int rel = axis == 0 ? rx : axis == 1 ? ry : rz;
+					int weight = BLEND - (largest - Math.abs(rel));
+					if (weight <= 0) {
+						continue;
+					}
+					Direction face = Direction.fromAxisAndDirection(
+						Direction.Axis.VALUES[axis], rel >= 0 ? Direction.AxisDirection.POSITIVE : Direction.AxisDirection.NEGATIVE
+					);
+					this.layout.toStorage(SeamLayout.indexOf(face), cx, cy, cz, scratch);
+					pt.x = scratch[0];
+					pt.y = scratch[1];
+					pt.z = scratch[2];
+					sum += weight * this.input.compute(pt);
+					weights += weight;
 				}
-				Direction face = Direction.fromAxisAndDirection(
-					Direction.Axis.VALUES[axis], relative[axis] >= 0 ? Direction.AxisDirection.POSITIVE : Direction.AxisDirection.NEGATIVE
-				);
-				this.layout.toStorage(SeamLayout.indexOf(face), cube[0], cube[1], cube[2], storage);
-				sum += weight * this.input.compute(new SinglePointContext(storage[0], storage[1], storage[2]));
-				weights += weight;
+			} finally {
+				pt.x = prevX;
+				pt.y = prevY;
+				pt.z = prevZ;
 			}
 			return sum / weights;
 		}
@@ -167,7 +215,7 @@ public final class SeamDensity {
 		@Override
 		public DensityFunction mapAll(Visitor visitor) {
 			DensityFunction next = this.input.mapAll(visitor);
-			return next == this.input ? this : new FaceBlend(next, this.layout);
+			return visitor.apply(next == this.input ? this : new FaceBlend(next, this.layout));
 		}
 
 		@Override

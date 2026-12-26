@@ -39,6 +39,11 @@ public abstract class DhRoughSurfaceMixin {
 		IDhApiFullDataSource dataSource, EDhApiDistantGeneratorMode generatorMode,
 		Consumer<IDhApiFullDataSource> dataSourceConsumer, CallbackInfo ci
 	) {
+		if (dev.cubism.worldgen.CubePregen.unsyncedWrites) {
+			dataSourceConsumer.accept(dataSource);
+			ci.cancel();
+			return;
+		}
 		Object mcLevel = this.serverLevelWrapper != null ? this.serverLevelWrapper.getWrappedMcObject() : null;
 		if (mcLevel instanceof Level level && (PlanetRegistry.isSpace(level) || cubism$isGasGiant(level))) {
 			dataSourceConsumer.accept(dataSource);

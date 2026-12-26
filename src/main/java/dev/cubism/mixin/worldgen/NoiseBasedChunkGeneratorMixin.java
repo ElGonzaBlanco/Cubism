@@ -80,6 +80,9 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 	@Unique
 	private static final ThreadLocal<Boolean> CUBISM$IN_ITERATE_COLUMN = ThreadLocal.withInitial(() -> false);
 
+	@Unique
+	private static final ThreadLocal<int[]> CUBISM$CUBE_SCRATCH = ThreadLocal.withInitial(() -> new int[3]);
+
 	/**
 	 * The vanilla codec, with the cube settings as an optional field. The chunk generator registry takes the codec
 	 * from this field after the class is initialized, so the registry gets this one.
@@ -215,7 +218,7 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 	 */
 	@Unique
 	private static boolean cubism$inLavaSea(SeamLayout layout, int x, int y, int z) {
-		int[] cube = new int[3];
+		int[] cube = CUBISM$CUBE_SCRATCH.get();
 		layout.toCube(layout.faceIndexAt(x), x, y, z, cube);
 		int a = Math.abs(cube[0]);
 		int b = Math.abs(cube[1] - layout.centerY);
@@ -299,6 +302,9 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 		boolean denseGasCore = ((NoiseBasedChunkGenerator) (Object) this).generatorSettings().value().defaultFluid()
 			.is(dev.cubism.gas.GasFluids.DENSE_GAS_BLOCK.get());
 		return future.thenApply(chunk -> {
+			if (layout.inSpace(chunk.getPos().getMiddleBlockX(), chunk.getPos().getMiddleBlockZ())) {
+				return chunk;
+			}
 			if (layout.flat() != null) {
 				fillFlat(chunk, layout, layout.flat());
 			}

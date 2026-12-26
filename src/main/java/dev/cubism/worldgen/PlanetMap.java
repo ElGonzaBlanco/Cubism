@@ -41,6 +41,16 @@ public final class PlanetMap {
 	private static final int CACHE_HEADER_BYTES = 24;
 	private static final int EXPECTED_BYTES = SeamLayout.FACES.length * (CELLS + 1) * (CELLS + 1) * BYTES_PER_NODE;
 	private static final java.util.Map<net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>, CompletableFuture<byte[]>> PENDING = new java.util.concurrent.ConcurrentHashMap<>();
+	/** Dedicated low-priority pool so PlanetMap never starves Util.backgroundExecutor() / fillFromNoise during world load. */
+	private static final java.util.concurrent.ExecutorService MAP_POOL = java.util.concurrent.Executors.newFixedThreadPool(
+		Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 2)),
+		r -> {
+			Thread t = new Thread(r, "Cubism-PlanetMap");
+			t.setDaemon(true);
+			t.setPriority(Thread.MIN_PRIORITY);
+			return t;
+		}
+	);
 
 	private PlanetMap() {}
 
@@ -52,7 +62,7 @@ public final class PlanetMap {
 				return CompletableFuture.failedFuture(new IllegalStateException("No SeamLayout for " + level.dimension().location()));
 			}
 			Path cache = cachePath(level);
-			return CompletableFuture.supplyAsync(() -> build(level, layout, cache), Util.backgroundExecutor());
+			return CompletableFuture.supplyAsync(() -> build(level, layout, cache), MAP_POOL);
 		});
 	}
 
@@ -136,39 +146,34 @@ public final class PlanetMap {
 		int nodes = CELLS + 1;
 		int rowStride = nodes * BYTES_PER_NODE;
 		byte[] result = new byte[EXPECTED_BYTES];
-		CompletableFuture<?>[] tasks = new CompletableFuture<?>[SeamLayout.FACES.length * nodes];
-		int taskIdx = 0;
 		for (int face = 0; face < SeamLayout.FACES.length; face++) {
 			final int f = face;
 			for (int i = 0; i <= CELLS; i++) {
 				final int row = i;
 				final int x = layout.offsetX(f) + Math.round(-layout.radius + 2.0F * layout.radius * row / CELLS);
 				final int rowOffset = (f * nodes + row) * rowStride;
-				tasks[taskIdx++] = CompletableFuture.runAsync(() -> {
-					for (int j = 0; j <= CELLS; j++) {
-						int z = Math.round(-layout.radius + 2.0F * layout.radius * j / CELLS);
-						int floor = generator.getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, level, random);
-						boolean ceilingRoof = hasCeiling && floor >= ceilingY;
-						boolean fluid = !ceilingRoof && floor <= sea;
-						int top = fluid ? sea : floor;
-						Holder<Biome> biomeHolder = biomes.getNoiseBiome(x >> 2, top >> 2, z >> 2, sampler);
-						int rgb = ceilingRoof
-							? bedrockColor(x, z)
-							: color(biomeHolder, x, z, top - sea, fluid, sea - floor, ultraWarm, hasCeiling, gasGiant);
-						boolean cold = !ceilingRoof && !ultraWarm && !gasGiant && biomeHolder.value().getBaseTemperature() <= COLD;
-						int off = rowOffset + j * BYTES_PER_NODE;
-						short h = ceilingRoof ? 0 : (short) (top - refY);
-						result[off] = (byte) (h >> 8);
-						result[off + 1] = (byte) h;
-						result[off + 2] = (byte) (rgb >> 16);
-						result[off + 3] = (byte) (rgb >> 8);
-						result[off + 4] = (byte) rgb;
-						result[off + 5] = (byte) (cold ? 1 : 0);
-					}
-				}, Util.backgroundExecutor());
+				for (int j = 0; j <= CELLS; j++) {
+					int z = Math.round(-layout.radius + 2.0F * layout.radius * j / CELLS);
+					int floor = gasGiant ? sea : generator.getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, level, random);
+					boolean ceilingRoof = hasCeiling && floor >= ceilingY;
+					boolean fluid = !ceilingRoof && floor <= sea;
+					int top = fluid ? sea : floor;
+					Holder<Biome> biomeHolder = biomes.getNoiseBiome(x >> 2, top >> 2, z >> 2, sampler);
+					int rgb = ceilingRoof
+						? bedrockColor(x, z)
+						: color(biomeHolder, x, z, top - sea, fluid, sea - floor, ultraWarm, hasCeiling, gasGiant);
+					boolean cold = !ceilingRoof && !ultraWarm && !gasGiant && biomeHolder.value().getBaseTemperature() <= COLD;
+					int off = rowOffset + j * BYTES_PER_NODE;
+					short h = ceilingRoof ? 0 : (short) (top - refY);
+					result[off] = (byte) (h >> 8);
+					result[off + 1] = (byte) h;
+					result[off + 2] = (byte) (rgb >> 16);
+					result[off + 3] = (byte) (rgb >> 8);
+					result[off + 4] = (byte) rgb;
+					result[off + 5] = (byte) (cold ? 1 : 0);
+				}
 			}
 		}
-		CompletableFuture.allOf(tasks).join();
 		writeCache(cache, layout, result);
 		org.slf4j.LoggerFactory.getLogger("cubism").info("Planet map for {} made in {} ms", level.dimension().location(), (System.nanoTime() - start) / 1_000_000L);
 		return result;
