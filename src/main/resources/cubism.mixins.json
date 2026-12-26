@@ -90,6 +90,7 @@
 		"worldgen.BelowTopAnchorMixin",
 		"worldgen.ChunkGeneratorAccessor",
 		"worldgen.ClimateSamplerMixin",
+		"worldgen.LevelChunkMixin",
 		"worldgen.FeaturePlacerMixin",
 		"worldgen.HeightRangePlacementMixin",
 		"worldgen.MinecraftServerMixin",

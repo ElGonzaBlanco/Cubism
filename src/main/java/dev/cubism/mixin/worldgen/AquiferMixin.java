@@ -6,6 +6,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Aquifer;
 import net.minecraft.world.level.levelgen.DensityFunction;
+import net.minecraft.world.level.levelgen.NoiseChunk;
 import org.jspecify.annotations.Nullable;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -18,9 +19,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 /**
  * Replaces aquifer barriers and dry pockets along rounded sea edges with water/fluid of the column's sea level.
  */
-@Mixin(Aquifer.NoiseBasedAquifer.class)
+@Mixin(value = Aquifer.NoiseBasedAquifer.class, priority = 1200)
 public abstract class AquiferMixin {
 	@Shadow @Final private Aquifer.FluidPicker globalFluidPicker;
+	@Shadow @Final private NoiseChunk noiseChunk;
 
 	@Unique private static final int SEA_BARRIER_RANGE = 24;
 	@Unique private static final int SEA_SURFACE_DEPTH = 8;
@@ -43,21 +45,24 @@ public abstract class AquiferMixin {
 		if (substance > 0.0 || (state != null && state.is(Blocks.LAVA))) {
 			return;
 		}
+		if (!layout.nearEdge(x, z, layout.edgeRounding() + AQUIFER_CELL_WIDTH)) {
+			return;
+		}
+		Aquifer.FluidStatus sea = this.globalFluidPicker.computeFluid(x, y, z);
 		if (state == null) {
-			if (!layout.nearEdge(x, z, layout.edgeRounding() + AQUIFER_CELL_WIDTH)) {
-				return;
-			}
-			Aquifer.FluidStatus sea = this.globalFluidPicker.computeFluid(x, y, z);
 			if (Math.abs(y - sea.fluidLevel) <= SEA_BARRIER_RANGE) {
 				cir.setReturnValue(sea.at(y));
 			}
 			return;
 		}
-		if (!layout.inRoundedEdgeBand(x, z)) {
+		if (y >= seam.seaLevel()) {
 			return;
 		}
-		Aquifer.FluidStatus sea = this.globalFluidPicker.computeFluid(x, y, z);
-		if (y >= sea.fluidLevel - SEA_SURFACE_DEPTH && y < seam.seaLevel()) {
+		boolean inBand = layout.inRoundedEdgeBand(x, z);
+		int surface = this.noiseChunk.preliminarySurfaceLevel(x, z);
+		boolean openSea = surface == Integer.MAX_VALUE || y >= surface - SEA_SURFACE_DEPTH;
+		if ((inBand && y >= sea.fluidLevel - SEA_SURFACE_DEPTH)
+			|| (state.isAir() && y < sea.fluidLevel && openSea)) {
 			cir.setReturnValue(sea.at(y));
 		}
 	}

@@ -14,9 +14,10 @@ out vec3 rockPosition;
 
 void main() {
     vec3 direction = transpose(mat3(TextureMat)) * (Position - TextureMat[3].xyz);
-    float camDist = length(TextureMat[3].xyz);
-    float scale = 20.0 / max(150.0, camDist);
-    gl_Position = ProjMat * ModelViewMat * vec4(direction * scale, 1.0);
+    // Project direction with w=0 so ProjMat's view-bobbing translation cannot shift the distant belt.
+    vec4 clip = ProjMat * vec4(mat3(ModelViewMat) * direction, 0.0);
+    clip.z = (50010.0 / 49990.0) * clip.w - (1000000.0 / 49990.0);
+    gl_Position = clip;
     texCoord0 = UV0;
     vertexColor = Color;
     rockPosition = Position;

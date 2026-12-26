@@ -120,11 +120,11 @@ public final class FaceLightBlend {
 			SPACE_CAM_VALUES[0] = cam.x();
 			SPACE_CAM_VALUES[1] = cam.y();
 			SPACE_CAM_VALUES[2] = cam.z();
-			SPACE_CAM_VALUES[3] = CubeSky.overworldRadius();
+			SPACE_CAM_VALUES[3] = CubeSky.closestPlanetRadius();
 			spaceCamUniform.set(SPACE_CAM_VALUES);
 		}
 		if (planetCenterUniform != null) {
-			Vector3f center = CubeSky.overworldCenter();
+			Vector3f center = CubeSky.closestPlanetCenter();
 			PLANET_CENTER_VALUES[0] = center.x;
 			PLANET_CENTER_VALUES[1] = center.y;
 			PLANET_CENTER_VALUES[2] = center.z;

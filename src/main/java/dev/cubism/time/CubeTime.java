@@ -2,6 +2,7 @@ package dev.cubism.time;
 
 import dev.cubism.CubismMod;
 import dev.cubism.cube.SeamLayout;
+import dev.cubism.space.PlanetRegistry;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
@@ -96,6 +97,12 @@ public final class CubeTime {
 			result.setRowColumn(row, 2, (float) (m[row] * AXIS[0] + m[3 + row] * AXIS[1] + m[6 + row] * AXIS[2]));
 		}
 		return result;
+	}
+
+	/** Planet-local solar ticks scaled by the planet's axial rotation period (unchanged on Overworld). */
+	public static double planetTicks(Level level, double rawWorldTicks) {
+		PlanetRegistry.PlanetEntry entry = PlanetRegistry.byDimension(level.dimension(), level.isClientSide());
+		return entry != null ? entry.effectiveDayTicks(rawWorldTicks) : rawWorldTicks;
 	}
 
 	/** The direction from the cube toward the sun at a clock time, in cube coordinates. */
@@ -201,7 +208,7 @@ public final class CubeTime {
 				// Vanilla Level.updateSkyBrightness() formula evaluated at dayTime + offset.
 				double rain = 1.0 - (double) (this.level.getRainLevel(1.0F) * 5.0F) / 16.0;
 				double thunder = 1.0 - (double) (this.level.getThunderLevel(1.0F) * 5.0F) / 16.0;
-				float timeOfDay = this.level.dimensionType().timeOfDay(this.level.getDayTime() + k);
+				float timeOfDay = this.level.dimensionType().timeOfDay(Math.round(planetTicks(this.level, this.level.getDayTime())) + k);
 				double brightness = 0.5 + 2.0 * Mth.clamp(Mth.cos(timeOfDay * ((float) Math.PI * 2F)), -0.25, 0.25);
 				return (int) ((1.0 - brightness * rain * thunder) * 11.0);
 			});

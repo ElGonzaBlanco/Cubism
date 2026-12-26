@@ -20,6 +20,7 @@ import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.SignalGetter;
+import net.minecraft.world.level.storage.LevelData;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -42,6 +43,9 @@ public abstract class LevelMixin implements CubeTimeLevel, BlockAndTintGetter, S
 	@Shadow
 	private int skyDarken;
 
+	@Shadow
+	public abstract LevelData getLevelData();
+
 	@Unique
 	private CubeTime.@Nullable State cubism$cubeTime;
 
@@ -53,6 +57,12 @@ public abstract class LevelMixin implements CubeTimeLevel, BlockAndTintGetter, S
 	@ModifyReturnValue(method = "getDayTime", at = @At("RETURN"))
 	private long cubism$forcedDayTime(long dayTime) {
 		return this.cubism$cubeTime != null && this.cubism$cubeTime.isForced() ? this.cubism$cubeTime.forcedDayTime() : dayTime;
+	}
+
+	public long dayTime() {
+		return this.cubism$cubeTime != null && this.cubism$cubeTime.isForced()
+			? this.cubism$cubeTime.forcedDayTime()
+			: this.getLevelData().getDayTime();
 	}
 
 	@Override

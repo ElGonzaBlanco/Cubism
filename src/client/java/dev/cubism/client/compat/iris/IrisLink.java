@@ -29,7 +29,9 @@ public final class IrisLink {
 		WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
 		if (pipeline instanceof IrisRenderingPipeline irp && !ShadowRenderingState.areShadowsCurrentlyBeingRendered()) {
 			DepthColorStorage.unlockDepthColor();
-			irp.bindDefault();
+			if (!dev.cubism.client.render.SkyReflectionAtlas.isCapturing()) {
+				irp.bindDefault();
+			}
 		}
 	}
 }

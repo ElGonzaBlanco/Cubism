@@ -79,9 +79,9 @@ public abstract class DhTerrainShaderProgramMixin extends GlShaderProgram {
 				(float) DhFaces.activeRenderCamY(),
 				(float) DhFaces.activeRenderCamZ()
 			));
-			Vector3f center = CubeSky.overworldCenter();
+			Vector3f center = CubeSky.closestPlanetCenter();
 			this.trySetUniform(this.cubism$uPlanetCenter, new DhVec3f(center.x, center.y, center.z));
-			this.trySetUniform(this.cubism$uPlanetRadius, CubeSky.overworldRadius());
+			this.trySetUniform(this.cubism$uPlanetRadius, CubeSky.closestPlanetRadius());
 			return;
 		}
 		this.trySetUniform(this.cubism$uSpace, 0);

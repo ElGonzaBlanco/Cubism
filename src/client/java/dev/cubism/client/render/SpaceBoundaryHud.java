@@ -3,6 +3,7 @@ package dev.cubism.client.render;
 import dev.cubism.client.SeamClient;
 import dev.cubism.cube.SeamLayout;
 import dev.cubism.space.PlanetRegistry;
+import dev.cubism.space.SolarSystem;
 import dev.cubism.space.SpaceTransition;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
@@ -31,20 +32,30 @@ public final class SpaceBoundaryHud {
 		}
 		Vec3 pos = cameraEntity.position();
 		double remaining;
+		double band = SpaceTransition.WARNING_BAND;
 		String label;
 		int accentColor;
 		if (PlanetRegistry.isSpace(level)) {
-			PlanetRegistry.PlanetEntry closest = PlanetRegistry.closest(pos.x, pos.y, pos.z, true);
-			if (closest == null) {
-				return;
+			double sunDist = pos.distanceTo(SolarSystem.SUN_CENTER);
+			if (sunDist < SolarSystem.SUN_CORONA_WARN_RADIUS) {
+				remaining = Math.max(0.0, sunDist - SolarSystem.SUN_RADIUS);
+				band = Math.max(1.0, SolarSystem.SUN_CORONA_WARN_RADIUS - SolarSystem.SUN_RADIUS);
+				label = "Solar Corona Heat";
+				accentColor = 0xFF9A2E;
+			} else {
+				double worldTicks = SolarSystem.worldTicks(level, deltaTracker.getGameTimeDeltaPartialTick(false));
+				PlanetRegistry.PlanetEntry closest = PlanetRegistry.closest(pos.x, pos.y, pos.z, worldTicks, true);
+				if (closest == null) {
+					return;
+				}
+				double dist = pos.distanceTo(closest.positionAt(worldTicks));
+				remaining = dist - closest.entryRadius();
+				if (remaining > SpaceTransition.WARNING_BAND || remaining < 0.0) {
+					return;
+				}
+				label = "Entering " + planetLabel(closest.dimension()) + " Orbit";
+				accentColor = closest.atmosphereColor();
 			}
-			double dist = pos.distanceTo(closest.center());
-			remaining = dist - closest.entryRadius();
-			if (remaining > SpaceTransition.WARNING_BAND || remaining < 0.0) {
-				return;
-			}
-			label = "Entering " + planetLabel(closest.dimension()) + " Orbit";
-			accentColor = closest.atmosphereColor();
 		} else {
 			SeamLayout layout = SeamClient.layout;
 			if (layout == null || !layout.hasSpace() || !layout.inSpace(Mth.floor(pos.x), Mth.floor(pos.z))) {
@@ -63,7 +74,7 @@ public final class SpaceBoundaryHud {
 			accentColor = planet.atmosphereColor();
 		}
 
-		float progress = (float) Mth.clamp(1.0 - remaining / SpaceTransition.WARNING_BAND, 0.0, 1.0);
+		float progress = (float) Mth.clamp(1.0 - remaining / band, 0.0, 1.0);
 		int width = graphics.guiWidth();
 		int y = 26;
 		Font font = mc.font;

@@ -85,7 +85,7 @@ public final class FaceLightmaps {
 				GlStateManager._texParameter(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_T, GL12C.GL_CLAMP_TO_EDGE);
 			}
 			int offset = CubeTime.offsetTicks(layout, layout.offsetX(f) + 0.5, layout.centerY + layout.radius, 0.5);
-			long ticks = Math.floorMod(level.getDayTime() + offset, CubeTime.DAY_TICKS);
+			long ticks = Math.floorMod(Math.round(CubeTime.planetTicks(level, level.getDayTime())) + offset, CubeTime.DAY_TICKS);
 			float ownSkyDarken = time.sampleAt(ticks, () -> level.getSkyDarken(1.0F));
 			float skyDarken = Mth.lerp(orbit, cameraSkyDarken, ownSkyDarken);
 			float skyFactor = flash ? 1.0F : skyDarken * 0.95F + 0.05F;
@@ -201,7 +201,7 @@ public final class FaceLightmaps {
 			return cameraColor;
 		}
 		int offset = CubeTime.offsetTicks(layout, layout.offsetX(face) + 0.5, layout.centerY + layout.radius, 0.5);
-		long ticks = Math.floorMod(level.getDayTime() + offset, CubeTime.DAY_TICKS);
+		long ticks = Math.floorMod(Math.round(CubeTime.planetTicks(level, level.getDayTime())) + offset, CubeTime.DAY_TICKS);
 		Vec3 own = time.sampleAt(ticks, () -> level.getCloudColor(partialTicks));
 		return cameraColor.lerp(own, orbit);
 	}

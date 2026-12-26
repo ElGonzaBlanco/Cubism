@@ -1,12 +1,14 @@
 #version 150
 
 // ColorModulator.x: core half-size; ColorModulator.y: edge rounding; ColorModulator.z: orbit fade; ColorModulator.w: drift time.
-// ModelOffset: sun direction in cube frame. AtmosphereColor: rgb + strength.
+// ModelOffset: sun direction in this planet's cube frame. AtmosphereColor: rgb + strength.
+// LayerMode: <10 = rocky planet (1 or 2 cloud decks); >=10 = gas giant (zonal storm bands + high cirrus).
 uniform mat4 TextureMat;
 uniform vec4 ColorModulator;
 uniform vec3 ModelOffset;
 uniform vec4 AtmosphereColor;
 uniform float CloudHdr;
+uniform float LayerMode;
 
 in vec3 faceDirection;
 
@@ -15,6 +17,12 @@ out vec4 fragColor;
 float planetSdf(vec3 p, float inner, float edge) {
     vec3 q = abs(p) - vec3(inner);
     return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - edge;
+}
+
+vec3 cubeNormal(vec3 p, float inner) {
+    vec3 ex = p - clamp(p, -inner, inner);
+    float len = length(ex);
+    return len > 1e-4 ? ex / len : normalize(p + vec3(0.0, 1e-4, 0.0));
 }
 
 float hash3(vec3 p) {
@@ -47,6 +55,105 @@ float fbm(vec3 p) {
     return v;
 }
 
+// Sphere-traces from tStart up to tMax to find the outer entry of the rounded-cube shell at altitude shellAlt.
+float traceShell(vec3 cam, vec3 dir, float tStart, float tMax, float inner, float edge, float shellAlt) {
+    float t = tStart;
+    for (int i = 0; i < 18; i++) {
+        float d = planetSdf(cam + dir * t, inner, edge) - shellAlt;
+        if (d < 0.35) {
+            return t;
+        }
+        t += d;
+        if (t > tMax) {
+            return -1.0;
+        }
+    }
+    return -1.0;
+}
+
+vec4 shadeCloudPoint(
+    vec3 pCloud, vec3 sunDir, float inner, float planetRadius, float drift,
+    float blueDom, float orbitFade, bool upperLayer, bool gasGiant
+) {
+    vec3 normal = cubeNormal(pCloud, inner);
+    float scaleBase = upperLayer ? 4.4 : 3.4;
+    float scale = scaleBase / max(32.0, planetRadius);
+    float n;
+    float cloud;
+    vec3 samplePos;
+    vec3 driftOffset;
+
+    if (gasGiant) {
+        // Swirling zonal jet streams along cube diagonal latitude + turbulent oval storms.
+        vec3 axis = vec3(0.57735027);
+        float lat = dot(normal, axis);
+        float bandSpeed = upperLayer ? drift * 1.75 : drift * 1.15;
+        float phaseOff = upperLayer ? 2.1 : 0.0;
+        float stormMix = upperLayer ? 0.62 : 0.46;
+        vec3 swirl = pCloud * scale;
+        float warp = fbm(swirl * 1.4 + vec3(bandSpeed * 0.6, 0.0, -bandSpeed * 0.4));
+        float zonal = 0.5 + 0.5 * sin(lat * 16.0 + warp * 2.8 + phaseOff);
+        float storm = fbm(swirl * vec3(1.1, 2.2, 1.1) + vec3(bandSpeed, bandSpeed * 0.25, -bandSpeed * 0.5));
+        n = mix(zonal, storm, stormMix);
+        if (upperLayer) {
+            cloud = smoothstep(0.50, 0.76, n);
+        } else {
+            cloud = smoothstep(0.34, 0.66, n);
+        }
+        samplePos = pCloud;
+        driftOffset = vec3(bandSpeed, 0.0, -bandSpeed * 0.5);
+    } else if (upperLayer) {
+        // High-altitude wispy cirrus streaks drifting faster on a cross-wind.
+        vec3 stretched = vec3(pCloud.x * 0.68, pCloud.y * 1.15, pCloud.z * 0.85);
+        driftOffset = vec3(drift * 1.65 + 21.4, drift * 0.18, -drift * 0.55 + 9.7);
+        samplePos = stretched;
+        float warp = fbm(samplePos * (scale * 0.75) + driftOffset * 0.5);
+        n = fbm(samplePos * scale + driftOffset + vec3(warp * 1.1, 0.0, warp * 0.7));
+        cloud = smoothstep(0.51, 0.74, n);
+    } else {
+        // Lower crisp Minecraft-inspired cumulus deck.
+        vec3 blockyCloud = floor(pCloud * 0.26 + 0.5) / 0.26;
+        samplePos = mix(pCloud, blockyCloud, 0.34);
+        driftOffset = vec3(drift, 0.0, drift * 0.35);
+        n = fbm(samplePos * scale + driftOffset);
+        cloud = smoothstep(0.45, 0.66, n);
+    }
+
+    if (cloud <= 0.005) {
+        return vec4(0.0);
+    }
+
+    float sunDot = dot(normal, sunDir);
+    float sunLit = smoothstep(-0.20, 0.38, sunDot);
+    float terminator = exp(-pow((sunDot + 0.02) * 4.5, 2.0));
+    float light = mix(0.07, 1.24, sunLit);
+
+    float nSun = fbm((samplePos + sunDir * 4.5) * scale + driftOffset);
+    float cloudRelief = clamp(0.86 + 0.60 * (n - nSun), 0.68, 1.28);
+
+    vec3 cloudTint;
+    float baseOpacity;
+    if (gasGiant) {
+        float gasTintMix = upperLayer ? 0.58 : 0.28;
+        cloudTint = mix(AtmosphereColor.rgb * 1.12, vec3(1.0, 0.91, 0.74), gasTintMix);
+        baseOpacity = upperLayer ? 0.52 : 0.72;
+    } else {
+        float blueTintMix = upperLayer ? 0.10 : 0.15;
+        cloudTint = mix(vec3(1.0), AtmosphereColor.rgb, mix(0.55, blueTintMix, blueDom));
+        baseOpacity = upperLayer ? 0.50 : 0.84;
+    }
+    float sunsetMix = upperLayer ? 0.55 : 0.25;
+    vec3 sunsetTint = mix(vec3(1.0, 0.56, 0.28), vec3(1.0, 0.70, 0.42), sunsetMix);
+
+    float hdr = mix(1.0, max(CloudHdr, 1.0), sunLit);
+    vec3 litBase = mix(vec3(0.66, 0.76, 0.98), vec3(1.12, 1.08, 1.00), sunLit);
+    litBase = mix(litBase, sunsetTint * 1.18, clamp(terminator * 0.68, 0.0, 0.72));
+    vec3 cloudRgb = cloudTint * litBase * (light * cloudRelief * hdr);
+
+    float alpha = cloud * baseOpacity * orbitFade * clamp(AtmosphereColor.a * 1.40, 0.45, 1.0);
+    return vec4(cloudRgb * alpha, alpha);
+}
+
 void main() {
     float inner = max(0.0, ColorModulator.x);
     float edge = max(1.0, ColorModulator.y);
@@ -56,8 +163,14 @@ void main() {
         discard;
     }
 
-    float cloudAlt = max(8.0, planetRadius * 0.07);
-    float boundR = (planetRadius + cloudAlt) * 1.73205;
+    bool gasGiant = LayerMode >= 9.5;
+    int layers = int(floor(mod(LayerMode, 10.0) + 0.5));
+    float altLowFrac = gasGiant ? 0.050 : 0.058;
+    float altHighFrac = gasGiant ? 0.118 : 0.125;
+    float altLow = max(7.0, planetRadius * altLowFrac);
+    float altHigh = max(14.5, planetRadius * altHighFrac);
+    float maxAlt = layers >= 2 ? altHigh : altLow;
+    float boundR = (planetRadius + maxAlt) * 1.73205;
 
     vec3 cam = TextureMat[3].xyz;
     vec3 dir = normalize(mat3(TextureMat) * faceDirection);
@@ -75,7 +188,7 @@ void main() {
         discard;
     }
 
-    // Golden-section search for closest approach to the planet.
+    // Closest approach to the rounded cube along the ray.
     float gLo = lo;
     float gHi = hi;
     for (int i = 0; i < 12; i++) {
@@ -88,56 +201,40 @@ void main() {
         }
     }
     float tClosest = 0.5 * (gLo + gHi);
-    if (planetSdf(cam + dir * tClosest, inner, edge) > cloudAlt) {
+    float dClosest = planetSdf(cam + dir * tClosest, inner, edge);
+    if (dClosest > maxAlt) {
         discard;
     }
 
-    // Sphere-trace from entry to the cloud shell surface.
-    float t = lo;
-    bool hit = false;
-    for (int i = 0; i < 16; i++) {
-        float d = planetSdf(cam + dir * t, inner, edge) - cloudAlt;
-        if (d < 0.35) {
-            hit = true;
-            break;
-        }
-        t += d;
-        if (t > tClosest) {
-            break;
-        }
-    }
-    if (!hit) {
-        discard;
-    }
-
-    vec3 pCloud = cam + dir * t;
-    float drift = ColorModulator.w;
-    float scale = 3.6 / max(32.0, planetRadius);
-    // Blend lightly quantized coordinates for crisp Minecraft-style cloud silhouettes.
-    vec3 blockyCloud = floor(pCloud * 0.26 + 0.5) / 0.26;
-    vec3 samplePos = mix(pCloud, blockyCloud, 0.35);
-    vec3 driftOffset = vec3(drift, 0.0, drift * 0.35);
-    float n = fbm(samplePos * scale + driftOffset);
-    float cloud = smoothstep(0.44, 0.65, n);
-    if (cloud <= 0.005) {
-        discard;
-    }
-
-    vec3 ex = pCloud - clamp(pCloud, -inner, inner);
-    vec3 normal = length(ex) > 0.0 ? normalize(ex) : normalize(pCloud + vec3(0.0, 1e-4, 0.0));
     vec3 sunDir = normalize(ModelOffset);
-    float sunLit = smoothstep(-0.18, 0.38, dot(normal, sunDir));
-    float light = mix(0.08, 1.25, sunLit);
-
-    // Subtle sunlit ridge relief on clouds so tops read crisp white.
-    float nSun = fbm((samplePos + sunDir * 4.5) * scale + driftOffset);
-    float cloudRelief = clamp(0.85 + 0.65 * (n - nSun), 0.65, 1.30);
-
-    // Keep Earth-like clouds crisp white while preserving heavy atmospheric tint on gas giants and warm worlds.
+    float drift = ColorModulator.w;
     float blueDom = smoothstep(0.0, 0.25, AtmosphereColor.b - AtmosphereColor.r);
-    vec3 cloudTint = mix(vec3(1.0), AtmosphereColor.rgb, mix(0.65, 0.14, blueDom));
-    float hdr = mix(1.0, max(CloudHdr, 1.0), sunLit);
-    vec3 cloudRgb = cloudTint * mix(vec3(0.72, 0.82, 1.0), vec3(1.12, 1.07, 0.98), sunLit) * (light * cloudRelief * hdr);
-    float alpha = cloud * 0.86 * orbitFade * clamp(AtmosphereColor.a * 1.45, 0.45, 1.0);
-    fragColor = vec4(cloudRgb * alpha, alpha);
+
+    // Layer 2 (upper cirrus / high jet stream deck) — nearer to camera on entry.
+    vec4 topCol = vec4(0.0);
+    float tHigh = -1.0;
+    if (layers >= 2 && dClosest <= altHigh) {
+        tHigh = traceShell(cam, dir, lo, tClosest, inner, edge, altHigh);
+        if (tHigh >= 0.0) {
+            topCol = shadeCloudPoint(cam + dir * tHigh, sunDir, inner, planetRadius, drift, blueDom, orbitFade, true, gasGiant);
+        }
+    }
+
+    // Layer 1 (lower cumulus / main storm deck) — sits underneath Layer 2 for genuine 3D orbital parallax.
+    vec4 lowCol = vec4(0.0);
+    if (dClosest <= altLow) {
+        float tLowStart = tHigh >= 0.0 ? tHigh : lo;
+        float tLow = traceShell(cam, dir, tLowStart, tClosest, inner, edge, altLow);
+        if (tLow >= 0.0) {
+            lowCol = shadeCloudPoint(cam + dir * tLow, sunDir, inner, planetRadius, drift, blueDom, orbitFade, false, gasGiant);
+        }
+    }
+
+    // Premultiplied front-to-back composite: upper cirrus over lower cumulus.
+    vec3 outRgb = topCol.rgb + (1.0 - topCol.a) * lowCol.rgb;
+    float outA = topCol.a + (1.0 - topCol.a) * lowCol.a;
+    if (outA <= 0.004) {
+        discard;
+    }
+    fragColor = vec4(outRgb, outA);
 }

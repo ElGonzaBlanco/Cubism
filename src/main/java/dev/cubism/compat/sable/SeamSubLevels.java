@@ -8,6 +8,7 @@ import dev.cubism.network.CubeNetworking;
 import dev.cubism.seam.SeamCrossing;
 import dev.cubism.seam.SeamInteraction;
 import dev.cubism.space.PlanetRegistry;
+import dev.cubism.space.SolarSystem;
 import dev.cubism.space.SpaceTransition;
 import dev.ryanhcode.sable.api.physics.PhysicsPipeline;
 import dev.ryanhcode.sable.api.physics.PhysicsPipelineBody;
@@ -224,25 +225,33 @@ public final class SeamSubLevels {
 	) {
 		if (PlanetRegistry.isSpace(level)) {
 			long now = level.getGameTime();
+			double worldTicks = SolarSystem.worldTicks(level);
 			for (List<ServerSubLevel> group : connectedComponents(pipeline, container.getAllSubLevels())) {
 				if (isGroupOnCooldown(group, now)) {
 					continue;
 				}
 				Vec3 anchorPos = groupAnchor(group);
-				PlanetRegistry.PlanetEntry closest = PlanetRegistry.closest(anchorPos.x, anchorPos.y, anchorPos.z, false);
+				PlanetRegistry.PlanetEntry closest = PlanetRegistry.closest(anchorPos.x, anchorPos.y, anchorPos.z, worldTicks, false);
 				if (closest != null) {
-					double dist = anchorPos.distanceTo(closest.center());
+					Vec3 planetPos = closest.positionAt(worldTicks);
+					double dist = anchorPos.distanceTo(planetPos);
 					if (dist <= closest.entryRadius()) {
 						ServerLevel dst = level.getServer().getLevel(closest.dimension());
 						SeamLayout dstLayout = dst == null ? null : SeamLayout.of(dst);
 						if (dst != null && dstLayout != null) {
-							transferAssemblyToDimension(level, container, pipeline, dst, group, closest.center(), SpaceTransition.localSpaceOrigin(dstLayout));
+							Quaterniond qToPlanet = closest.quaternionAt(worldTicks).conjugate();
+							Vec3 velOffset = SolarSystem.rotate(qToPlanet, closest.orbitalVelocityPerTick(worldTicks).scale(-1.0));
+							transferAssemblyToDimension(
+								level, container, pipeline, dst, group,
+								planetPos, SpaceTransition.localSpaceOrigin(dstLayout), qToPlanet, velOffset
+							);
 						}
 					} else if (now % 10L == 0L && dist <= closest.entryRadius() + 96.0) {
 						ServerLevel dst = level.getServer().getLevel(closest.dimension());
 						SeamLayout dstLayout = dst == null ? null : SeamLayout.of(dst);
 						if (dst != null && dstLayout != null) {
-							prewarmBoxChunks(dst, SpaceTransition.localSpaceOrigin(dstLayout).add(anchorPos.subtract(closest.center())), 24.0);
+							Quaterniond qToPlanet = closest.quaternionAt(worldTicks).conjugate();
+							prewarmBoxChunks(dst, SpaceTransition.localSpaceOrigin(dstLayout).add(SolarSystem.rotate(qToPlanet, anchorPos.subtract(planetPos))), 24.0);
 						}
 					}
 				}
@@ -254,6 +263,7 @@ public final class SeamSubLevels {
 			return;
 		}
 		long now = level.getGameTime();
+		double worldTicks = SolarSystem.worldTicks(level);
 		for (List<ServerSubLevel> group : connectedComponents(pipeline, container.getAllSubLevels())) {
 			Vec3 anchorPos = groupAnchor(group);
 			int region = SeamInteraction.regionFace(layout, anchorPos.x, anchorPos.z);
@@ -266,12 +276,18 @@ public final class SeamSubLevels {
 				if (planet != null && spaceLevel != null) {
 					Vec3 offset = layout.cubeOffset(SeamLayout.SPACE, anchorPos.x, anchorPos.y, anchorPos.z);
 					double dist = offset.length();
+					Vec3 planetPos = planet.positionAt(worldTicks);
+					Quaterniond qToSpace = planet.quaternionAt(worldTicks);
 					if (dist >= planet.exitRadius()) {
-						transferAssemblyToDimension(level, container, pipeline, spaceLevel, group, SpaceTransition.localSpaceOrigin(layout), planet.center());
+						Vec3 velOffset = planet.orbitalVelocityPerTick(worldTicks);
+						transferAssemblyToDimension(
+							level, container, pipeline, spaceLevel, group,
+							SpaceTransition.localSpaceOrigin(layout), planetPos, qToSpace, velOffset
+						);
 						continue;
 					}
 					if (now % 10L == 0L && dist >= planet.exitRadius() - 96.0) {
-						prewarmBoxChunks(spaceLevel, planet.center().add(offset), 24.0);
+						prewarmBoxChunks(spaceLevel, planetPos.add(SolarSystem.rotate(qToSpace, offset)), 24.0);
 					}
 				}
 			}
@@ -614,6 +630,20 @@ public final class SeamSubLevels {
 		ServerLevel srcLevel, ServerSubLevelContainer srcContainer, PhysicsPipeline srcPipeline,
 		ServerLevel dstLevel, List<ServerSubLevel> group, Vec3 srcOrigin, Vec3 dstOrigin
 	) {
+		transferAssemblyToDimension(srcLevel, srcContainer, srcPipeline, dstLevel, group, srcOrigin, dstOrigin, new Quaterniond(), Vec3.ZERO);
+	}
+
+	/**
+	 * Atomically transfers a constraint-connected {@link ServerSubLevel} assembly and all seated/standing crew
+	 * between a Planet's local {@code SPACE} and {@code cubism:space}, rotating positions, orientations, velocities,
+	 * and player look angles by {@code rot} so ships enter and leave every spinning planet face seamlessly.
+	 */
+	public static void transferAssemblyToDimension(
+		ServerLevel srcLevel, ServerSubLevelContainer srcContainer, PhysicsPipeline srcPipeline,
+		ServerLevel dstLevel, List<ServerSubLevel> group, Vec3 srcOrigin, Vec3 dstOrigin,
+		Quaterniond rot, Vec3 velOffsetPerTick
+	) {
+		boolean hasRot = Math.abs(rot.w) < 0.9999999;
 		long now = srcLevel.getGameTime();
 		long dstNow = dstLevel.getGameTime();
 		Set<ServerSubLevel> groupSet = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -655,9 +685,10 @@ public final class SeamSubLevels {
 					if (onSub) {
 						captured.add(sp);
 						// Plot entities (e.g. SeatEntity) live in Sable's ~20M plot grid, which is identical in dstLevel.
+						Vec3 rootOffset = root.position().subtract(srcOrigin);
 						Vec3 vehicleDstPos = SableCommonLink.isPlotPos(srcLevel, root.blockPosition())
 							? root.position()
-							: dstOrigin.add(root.position().subtract(srcOrigin));
+							: dstOrigin.add(hasRot ? SolarSystem.rotate(rot, rootOffset) : rootOffset);
 						ServerSubLevel anchorSub = group.getFirst();
 						for (ServerSubLevel sub : group) {
 							if (SableCommonLink.isInSubLevelPlot(srcLevel, root.blockPosition(), sub)) {
@@ -667,11 +698,14 @@ public final class SeamSubLevels {
 						}
 						Vec3 spWorld = dev.ryanhcode.sable.Sable.HELPER.projectOutOfSubLevel(srcLevel, sp.position());
 						Vector3d localPos = anchorSub.logicalPose().transformPositionInverse(new Vector3d(spWorld.x, spWorld.y, spWorld.z));
+						Vec3 spRel = spWorld.subtract(srcOrigin);
+						Vec3 spRotOffset = hasRot ? SolarSystem.rotate(rot, spRel) : spRel;
+						Vec3 spVel = (hasRot ? SolarSystem.rotate(rot, sp.getDeltaMovement()) : sp.getDeltaMovement()).add(velOffsetPerTick);
 						seated.add(new SeatedCrew(
 							sp, root,
-							spWorld.subtract(srcOrigin),
+							spRotOffset,
 							vehicleDstPos,
-							sp.getDeltaMovement(),
+							spVel,
 							anchorSub,
 							localPos
 						));
@@ -726,16 +760,22 @@ public final class SeamSubLevels {
 					: group.getFirst();
 				if (entity instanceof ServerPlayer) {
 					Vec3 pWorld = dev.ryanhcode.sable.Sable.HELPER.projectOutOfSubLevel(srcLevel, entity.position());
-					Vec3 dstPos = dstOrigin.add(pWorld.subtract(srcOrigin));
+					Vec3 pRel = pWorld.subtract(srcOrigin);
+					Vec3 dstPos = dstOrigin.add(hasRot ? SolarSystem.rotate(rot, pRel) : pRel);
 					Vector3d lin = srcPipeline.getLinearVelocity(anchor, new Vector3d());
-					Vec3 shipVel = new Vec3(lin.x / 20.0, lin.y / 20.0, lin.z / 20.0);
+					if (hasRot) {
+						rot.transform(lin);
+					}
+					Vec3 shipVel = new Vec3(lin.x / 20.0, lin.y / 20.0, lin.z / 20.0).add(velOffsetPerTick);
 					Vector3d localPos = anchor.logicalPose().transformPositionInverse(new Vector3d(pWorld.x, pWorld.y, pWorld.z));
 					standing.add(new StandingCrew(entity, dstPos, shipVel, anchor, localPos));
 				} else {
+					Vec3 eRel = entity.position().subtract(srcOrigin);
 					Vec3 dstPos = SableCommonLink.isPlotPos(srcLevel, entity.blockPosition())
 						? entity.position()
-						: dstOrigin.add(entity.position().subtract(srcOrigin));
-					standing.add(new StandingCrew(entity, dstPos, entity.getDeltaMovement(), anchor, null));
+						: dstOrigin.add(hasRot ? SolarSystem.rotate(rot, eRel) : eRel);
+					Vec3 eVel = (hasRot ? SolarSystem.rotate(rot, entity.getDeltaMovement()) : entity.getDeltaMovement()).add(velOffsetPerTick);
+					standing.add(new StandingCrew(entity, dstPos, eVel, anchor, null));
 				}
 			}
 		}
@@ -744,11 +784,20 @@ public final class SeamSubLevels {
 		for (ServerSubLevel sub : group) {
 			Pose3d oldPose = sub.logicalPose();
 			Vec3 oldPos = new Vec3(oldPose.position().x(), oldPose.position().y(), oldPose.position().z());
-			Vec3 newPos = dstOrigin.add(oldPos.subtract(srcOrigin));
+			Vec3 relPos = oldPos.subtract(srcOrigin);
+			Vec3 newPos = dstOrigin.add(hasRot ? SolarSystem.rotate(rot, relPos) : relPos);
 			Pose3d newPose = new Pose3d(oldPose);
 			newPose.position().set(newPos.x, newPos.y, newPos.z);
+			if (hasRot) {
+				newPose.orientation().set(new Quaterniond(rot).mul(oldPose.orientation()).normalize());
+			}
 			Vector3d linVel = srcPipeline.getLinearVelocity(sub, new Vector3d());
 			Vector3d angVel = srcPipeline.getAngularVelocity(sub, new Vector3d());
+			if (hasRot) {
+				rot.transform(linVel);
+				rot.transform(angVel);
+			}
+			linVel.add(velOffsetPerTick.x * 20.0, velOffsetPerTick.y * 20.0, velOffsetPerTick.z * 20.0);
 			SubLevelData raw = SubLevelSerializer.toData(sub, List.of());
 			net.minecraft.nbt.CompoundTag fullTag = raw.fullTag().copy();
 			remapPlotSections(fullTag.getCompound("plot"), srcLevel, dstLevel);
@@ -809,7 +858,8 @@ public final class SeamSubLevels {
 		for (StandingCrew crew : standing) {
 			if (crew.entity instanceof ServerPlayer sp && !sp.isRemoved()) {
 				net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(sp, new CubeNetworking.SeamlessTransitionPayload(true));
-				Entity moved = SpaceTransition.teleportEntity(sp, dstLevel, crew.dstPos, crew.velocity, dstNow);
+				float[] look = hasRot ? SolarSystem.rotateLook(rot, sp.getYRot(), sp.getXRot()) : new float[] {sp.getYRot(), sp.getXRot()};
+				Entity moved = SpaceTransition.teleportEntity(sp, dstLevel, crew.dstPos, crew.velocity, look[0], look[1], dstNow);
 				if (moved instanceof ServerPlayer movedSp) {
 					movedStandingPlayers.put(crew, movedSp);
 				}
@@ -820,8 +870,9 @@ public final class SeamSubLevels {
 			ServerPlayer sp = crew.player;
 			if (!sp.isRemoved()) {
 				net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(sp, new CubeNetworking.SeamlessTransitionPayload(true));
+				float[] look = hasRot ? SolarSystem.rotateLook(rot, sp.getYRot(), sp.getXRot()) : new float[] {sp.getYRot(), sp.getXRot()};
 				sp.stopRiding();
-				Entity moved = SpaceTransition.teleportEntity(sp, dstLevel, dstOrigin.add(crew.playerOffset), crew.velocity, dstNow);
+				Entity moved = SpaceTransition.teleportEntity(sp, dstLevel, dstOrigin.add(crew.playerOffset), crew.velocity, look[0], look[1], dstNow);
 				if (moved instanceof ServerPlayer movedSp) {
 					movedSeatedPlayers.put(crew, movedSp);
 				}
@@ -1109,6 +1160,21 @@ public final class SeamSubLevels {
 						dampAng.set(-ang.x, -ang.y, -ang.z);
 					} else {
 						dampAng.set(-ang.x * angFactor, -ang.y * angFactor, -ang.z * angFactor);
+					}
+					// Gentle solar-wind repulsion if a ship drifts inside the Sun's inner corona.
+					Vector3d shipPos = subLevel.logicalPose().position();
+					double sx = shipPos.x - SolarSystem.SUN_CENTER.x;
+					double sy = shipPos.y - SolarSystem.SUN_CENTER.y;
+					double sz = shipPos.z - SolarSystem.SUN_CENTER.z;
+					double sunDist = Math.sqrt(sx * sx + sy * sy + sz * sz);
+					if (sunDist < SolarSystem.SUN_PUSH_RADIUS) {
+						double invD = sunDist > 1.0E-3 ? 1.0 / sunDist : 0.0;
+						double push = (14.0 + 48.0 * Mth.clamp((SolarSystem.SUN_PUSH_RADIUS - sunDist) / 120.0, 0.0, 1.0)) * dt;
+						dampLin.add(
+							invD > 0.0 ? sx * invD * push : push,
+							invD > 0.0 ? sy * invD * push : 0.0,
+							invD > 0.0 ? sz * invD * push : 0.0
+						);
 					}
 					pipeline.addLinearAndAngularVelocity(subLevel, dampLin, dampAng);
 				}

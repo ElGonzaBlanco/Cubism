@@ -3,6 +3,7 @@ package dev.cubism.compat.sable;
 import dev.cubism.cube.SeamLayout;
 import dev.cubism.network.CubeNetworking;
 import dev.cubism.space.PlanetRegistry;
+import dev.cubism.space.SolarSystem;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.companion.math.BoundingBox3ic;
 import dev.ryanhcode.sable.companion.math.Pose3d;
@@ -17,6 +18,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
+import org.joml.Quaterniond;
 import org.joml.Quaterniondc;
 import org.joml.Vector3dc;
 
@@ -44,10 +46,11 @@ public final class SpaceGhostSubLevelSync {
 			return;
 		}
 		long now = spaceLevel.getGameTime();
+		double worldTicks = SolarSystem.worldTicks(spaceLevel);
 		Set<UUID> activePlayers = new HashSet<>();
 		for (ServerPlayer player : spaceLevel.players()) {
 			activePlayers.add(player.getUUID());
-			PlanetRegistry.PlanetEntry closest = PlanetRegistry.closest(player.getX(), player.getY(), player.getZ(), false);
+			PlanetRegistry.PlanetEntry closest = PlanetRegistry.closest(player.getX(), player.getY(), player.getZ(), worldTicks, false);
 			if (closest == null) {
 				continue;
 			}
@@ -56,6 +59,8 @@ public final class SpaceGhostSubLevelSync {
 			if (planetLevel == null || planetLayout == null || !planetLayout.hasSpace()) {
 				continue;
 			}
+			Vec3 planetPos = closest.positionAt(worldTicks);
+			Quaterniond planetQuat = closest.quaternionAt(worldTicks);
 
 			Set<UUID> synced = SYNCED_PER_PLAYER.computeIfAbsent(player.getUUID(), ignored -> new HashSet<>());
 			Set<UUID> current = new HashSet<>();
@@ -71,8 +76,9 @@ public final class SpaceGhostSubLevelSync {
 				}
 				UUID id = sub.getUniqueId();
 				current.add(id);
-				Vec3 spacePos = closest.center().add(planetLayout.cubeOffset(SeamLayout.SPACE, p.x(), p.y(), p.z()));
-				Quaterniondc q = pose.orientation();
+				Vec3 localOffset = planetLayout.cubeOffset(SeamLayout.SPACE, p.x(), p.y(), p.z());
+				Vec3 spacePos = planetPos.add(SolarSystem.rotate(planetQuat, localOffset));
+				Quaterniond q = new Quaterniond(planetQuat).mul(pose.orientation()).normalize();
 				if (!synced.contains(id)) {
 					int[] packed = packBlocks(planetLevel, sub);
 					PacketDistributor.sendToPlayer(player, new CubeNetworking.SpaceGhostSyncPayload(

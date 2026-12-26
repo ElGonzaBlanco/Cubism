@@ -91,6 +91,10 @@ void main() {
         float elevation = dot(direction, normal);
         float haze = elevation <= 0.0 ? 1.0 : clamp(16.0 / (elevation * skyEnd), 0.0, 1.0);
         vec3 air = mix(sky.rgb, fog, haze * fogAlpha);
+        // Subtle Mie forward-scattering solar aureole through the daytime & twilight atmosphere.
+        float sunForward = pow(max(dot(direction, sun), 0.0), 6.0) * smoothstep(-0.18, 0.25, dot(sun, normal));
+        vec3 aureoleTint = mix(vec3(1.0, 0.52, 0.22), vec3(1.0, 0.94, 0.78), smoothstep(-0.04, 0.35, dot(sun, normal)));
+        air += aureoleTint * (sunForward * 0.26 * (1.0 - ColorModulator.z * 0.55));
 
         float opacity;
         if (height < ground) {

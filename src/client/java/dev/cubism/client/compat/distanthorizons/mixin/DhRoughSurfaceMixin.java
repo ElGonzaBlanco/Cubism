@@ -32,6 +32,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class DhRoughSurfaceMixin {
 	@Shadow @Final private IServerLevelWrapper serverLevelWrapper;
 	@Unique private static final ThreadLocal<SeamLayout> CUBISM$GEN_LAYOUT = new ThreadLocal<>();
+	@Unique private static final ThreadLocal<Integer> CUBISM$GEN_MIN_Y = new ThreadLocal<>();
 
 	@Inject(method = "generateSurface", at = @At("HEAD"), cancellable = true)
 	private void cubism$beginGenerateSurface(
@@ -57,55 +58,35 @@ public abstract class DhRoughSurfaceMixin {
 			return;
 		}
 		CUBISM$GEN_LAYOUT.set(layout);
+		CUBISM$GEN_MIN_Y.set(this.serverLevelWrapper != null ? this.serverLevelWrapper.getMinHeight() : minY);
 	}
 
 	@Inject(method = "generateSurface", at = @At("RETURN"))
 	private void cubism$endGenerateSurface(CallbackInfo ci) {
 		CUBISM$GEN_LAYOUT.remove();
+		CUBISM$GEN_MIN_Y.remove();
 	}
 
-	@Inject(method = "isNoiseSolidAtBlockPos", at = @At("HEAD"), cancellable = true)
-	private static void cubism$skipOutsideWedge(
-		@Coerce Object genParams, int x, int y, int z, CallbackInfoReturnable<Boolean> cir
+	@Inject(method = "findYAboveSurface", at = @At("HEAD"), cancellable = true)
+	private static void cubism$skipSurfaceHeightOutsideBounds(
+		@Coerce Object genParams, int x, int z, CallbackInfoReturnable<Integer> cir
 	) {
 		SeamLayout layout = CUBISM$GEN_LAYOUT.get();
-		if (layout != null && !layout.insideWedge(x, y, z)) {
-			cir.setReturnValue(false);
-		}
-	}
-
-	@Inject(method = "findSurfaceHeight", at = @At("HEAD"), cancellable = true)
-	private static void cubism$skipSurfaceHeightOutsideBounds(
-		@Coerce Object genParams, ILevelWrapper levelWrapper, int x, int z, CallbackInfoReturnable<Integer> cir
-	) {
-		SeamLayout layout = cubism$layoutOf(levelWrapper);
 		if (layout != null && cubism$outsideBounds(layout, x, z)) {
-			cir.setReturnValue(levelWrapper.getMinHeight());
+			Integer minY = CUBISM$GEN_MIN_Y.get();
+			cir.setReturnValue(minY != null ? minY : -2048);
 		}
 	}
 
-	@Inject(method = "populateApiDataPoints", at = @At("HEAD"), cancellable = true)
+	@Inject(method = "populateSurfaceWaterAir", at = @At("HEAD"), cancellable = true)
 	private void cubism$skipOutsideFaceBounds(
-		IDhApiFullDataSource dataSource, ArrayList<DhApiTerrainDataPoint> dataPoints, int waterHeight, int solidHeight,
-		boolean snow, IBlockStateWrapper surfaceBlock, IBiomeWrapper biome, int relativeMaxHeight, int relX, int relZ,
+		ArrayList<DhApiTerrainDataPoint> dataPoints, int waterHeight, int solidHeight,
+		boolean snow, IBlockStateWrapper surfaceBlock, IBiomeWrapper biome, int relativeMaxHeight,
 		CallbackInfo ci
 	) {
 		Object mcLevel = this.serverLevelWrapper != null ? this.serverLevelWrapper.getWrappedMcObject() : null;
 		if ((mcLevel instanceof Level level && (PlanetRegistry.isSpace(level) || cubism$isGasGiant(level)))
-			|| (this.serverLevelWrapper != null && solidHeight <= this.serverLevelWrapper.getMinHeight())) {
-			dataPoints.clear();
-			ci.cancel();
-			return;
-		}
-		SeamLayout layout = cubism$layoutOf(this.serverLevelWrapper);
-		if (layout == null || !(dataSource instanceof FullDataSourceV2 full)) {
-			return;
-		}
-		long pos = full.getPos();
-		int step = 1 << full.getDataDetailLevel();
-		int blockX = DhSectionPos.getMinCornerBlockX(pos) + relX * step;
-		int blockZ = DhSectionPos.getMinCornerBlockZ(pos) + relZ * step;
-		if (cubism$outsideBounds(layout, blockX, blockZ)) {
+			|| solidHeight <= 0) {
 			dataPoints.clear();
 			ci.cancel();
 		}

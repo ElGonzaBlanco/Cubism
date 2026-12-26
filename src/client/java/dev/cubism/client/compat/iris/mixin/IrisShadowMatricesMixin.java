@@ -23,8 +23,8 @@ public abstract class IrisShadowMatricesMixin {
 		if (celestial == null) {
 			return;
 		}
-		// At night packs light from the moon, opposite the sun. A half turn about the axis keeps the frame right-handed.
-		float light = CubeShaderPatch.active() ? CubeSky.shadowLightSign() : CelestialUniforms.isDay() ? 1.0F : -1.0F;
+		// At night packs light from the moon, opposite the sun. In interplanetary space always light from the central Sun.
+		float light = CubeSky.interplanetary() ? 1.0F : CubeShaderPatch.active() ? CubeSky.shadowLightSign() : CelestialUniforms.isDay() ? 1.0F : -1.0F;
 		Vector3f side = celestial.getColumn(0, new Vector3f()).mul(light);
 		Vector3f sun = celestial.getColumn(1, new Vector3f()).mul(light);
 		Vector3f axis = celestial.getColumn(2, new Vector3f());

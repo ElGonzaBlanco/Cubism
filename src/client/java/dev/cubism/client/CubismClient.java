@@ -267,8 +267,10 @@ public class CubismClient {
 		NeoForge.EVENT_BUS.addListener((LevelEvent.Load event) -> {
 			if (event.getLevel() instanceof ClientLevel level) {
 				SeamRenderer.clear();
+				CubeFlight.reset();
 				SeamClient.layout = SeamLayout.of(level);
 				PlanetView.ensurePlaceholderTexture();
+				dev.cubism.client.render.SkyReflectionAtlas.ensureTexture();
 				if (SeamClient.SABLE) {
 					dev.cubism.client.compat.sable.SableOrbitVfx.clear();
 					if (!dev.cubism.space.PlanetRegistry.isSpace(level)) {
@@ -310,6 +312,7 @@ public class CubismClient {
 			dev.cubism.client.render.FaceLightmaps.close();
 			dev.cubism.client.render.CubeClouds.close();
 			CubeSky.close();
+			dev.cubism.client.render.SkyReflectionAtlas.close();
 			SeamlessSpaceTransition.clear();
 			if (SeamClient.SABLE) {
 				dev.cubism.client.compat.sable.SableOrbitVfx.close();

@@ -17,20 +17,25 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.util.StringRepresentable;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix3d;
+import org.joml.Matrix3f;
+import org.joml.Quaterniond;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.Reader;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
 /**
- * Registry of all cube planets connected by {@code cubism:space}, their interplanetary coordinates,
- * adaptive orbital transition radii (hysteresis), and atmospheric/physics metadata.
+ * Registry of all cube planets orbiting the central Sun in {@code cubism:space}, their flat-ecliptic orbital
+ * parameters, axial spin periods, adaptive orbital transition radii (hysteresis), and atmospheric/physics metadata.
  */
 public final class PlanetRegistry {
 	private static final Logger LOGGER = LoggerFactory.getLogger("cubism");
@@ -39,6 +44,7 @@ public final class PlanetRegistry {
 	public static final double MIN_EXIT_RADIUS = 420.0;
 	public static final double EXOSPHERE_EXIT_MARGIN = 50.0;
 	public static final double EXIT_RADIUS_SCALE = 1.4;
+	private static final double MIN_ORBIT_GAP = 160.0;
 
 	public enum PlanetHazard implements StringRepresentable {
 		NONE("none"),
@@ -67,9 +73,12 @@ public final class PlanetRegistry {
 
 	public record PlanetEntry(
 		ResourceKey<Level> dimension,
-		double centerX,
-		double centerY,
-		double centerZ,
+		double orbitRadius,
+		double orbitY,
+		double orbitPeriodTicks,
+		double orbitPhaseDeg,
+		double rotationPeriodTicks,
+		double rotationPhaseDeg,
 		int radius,
 		int edgeRounding,
 		double exitRadius,
@@ -78,6 +87,7 @@ public final class PlanetRegistry {
 		float atmosphereStrength,
 		boolean nether,
 		boolean hasClouds,
+		int cloudLayers,
 		int diameterChunks,
 		int deepslateDepth,
 		int coreDepth,
@@ -92,10 +102,12 @@ public final class PlanetRegistry {
 			public PlanetEntry decode(ByteBuf buf) {
 				return new PlanetEntry(
 					ResourceKey.create(Registries.DIMENSION, ResourceLocation.STREAM_CODEC.decode(buf)),
-					buf.readDouble(), buf.readDouble(), buf.readDouble(),
+					buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
+					buf.readDouble(), buf.readDouble(),
 					ByteBufCodecs.VAR_INT.decode(buf), ByteBufCodecs.VAR_INT.decode(buf),
 					buf.readDouble(), buf.readDouble(),
 					buf.readInt(), buf.readFloat(), buf.readBoolean(), buf.readBoolean(),
+					ByteBufCodecs.VAR_INT.decode(buf),
 					ByteBufCodecs.VAR_INT.decode(buf), ByteBufCodecs.VAR_INT.decode(buf), ByteBufCodecs.VAR_INT.decode(buf),
 					buf.readFloat(), buf.readFloat(),
 					PlanetHazard.byOrdinal(ByteBufCodecs.VAR_INT.decode(buf)),
@@ -106,9 +118,12 @@ public final class PlanetRegistry {
 			@Override
 			public void encode(ByteBuf buf, PlanetEntry entry) {
 				ResourceLocation.STREAM_CODEC.encode(buf, entry.dimension().location());
-				buf.writeDouble(entry.centerX());
-				buf.writeDouble(entry.centerY());
-				buf.writeDouble(entry.centerZ());
+				buf.writeDouble(entry.orbitRadius());
+				buf.writeDouble(entry.orbitY());
+				buf.writeDouble(entry.orbitPeriodTicks());
+				buf.writeDouble(entry.orbitPhaseDeg());
+				buf.writeDouble(entry.rotationPeriodTicks());
+				buf.writeDouble(entry.rotationPhaseDeg());
 				ByteBufCodecs.VAR_INT.encode(buf, entry.radius());
 				ByteBufCodecs.VAR_INT.encode(buf, entry.edgeRounding());
 				buf.writeDouble(entry.exitRadius());
@@ -117,6 +132,7 @@ public final class PlanetRegistry {
 				buf.writeFloat(entry.atmosphereStrength());
 				buf.writeBoolean(entry.nether());
 				buf.writeBoolean(entry.hasClouds());
+				ByteBufCodecs.VAR_INT.encode(buf, entry.cloudLayers());
 				ByteBufCodecs.VAR_INT.encode(buf, entry.diameterChunks());
 				ByteBufCodecs.VAR_INT.encode(buf, entry.deepslateDepth());
 				ByteBufCodecs.VAR_INT.encode(buf, entry.coreDepth());
@@ -128,14 +144,67 @@ public final class PlanetRegistry {
 			}
 		};
 
-		public Vec3 center() {
-			return new Vec3(this.centerX, this.centerY, this.centerZ);
+		public double orbitAngleAt(double worldTicks) {
+			double base = Math.toRadians(this.orbitPhaseDeg);
+			if (this.orbitPeriodTicks <= 0.0) {
+				return base;
+			}
+			return base + (2.0 * Math.PI) * (worldTicks / this.orbitPeriodTicks);
 		}
 
-		public double distanceToSqr(double x, double y, double z) {
-			double dx = x - this.centerX;
-			double dy = y - this.centerY;
-			double dz = z - this.centerZ;
+		/** Live position in {@code cubism:space} at {@code worldTicks} on the flat ecliptic plane. */
+		public Vec3 positionAt(double worldTicks) {
+			double a = this.orbitAngleAt(worldTicks);
+			return new Vec3(
+				SolarSystem.SUN_CENTER.x + this.orbitRadius * Math.cos(a),
+				SolarSystem.SUN_CENTER.y + this.orbitY,
+				SolarSystem.SUN_CENTER.z + this.orbitRadius * Math.sin(a)
+			);
+		}
+
+		/** Orbital velocity in blocks/tick along the ecliptic tangent. */
+		public Vec3 orbitalVelocityPerTick(double worldTicks) {
+			if (this.orbitPeriodTicks <= 0.0 || this.orbitRadius <= 0.0) {
+				return Vec3.ZERO;
+			}
+			double omega = (2.0 * Math.PI) / this.orbitPeriodTicks;
+			double a = this.orbitAngleAt(worldTicks);
+			return new Vec3(-this.orbitRadius * omega * Math.sin(a), 0.0, this.orbitRadius * omega * Math.cos(a));
+		}
+
+		/** Planet-local solar clock ticks scaled by {@link #rotationPeriodTicks} (equals raw ticks on Overworld). */
+		public double effectiveDayTicks(double worldTicks) {
+			double period = this.rotationPeriodTicks > 1.0 ? this.rotationPeriodTicks : SolarSystem.DAY_TICKS;
+			double scaled = Math.abs(period - SolarSystem.DAY_TICKS) < 1.0E-6
+				? worldTicks
+				: worldTicks * (SolarSystem.DAY_TICKS / period);
+			return this.rotationPhaseDeg == 0.0
+				? scaled
+				: scaled + (this.rotationPhaseDeg / 360.0) * SolarSystem.DAY_TICKS;
+		}
+
+		public double solarDayPhaseAt(double worldTicks) {
+			return ((this.effectiveDayTicks(worldTicks) - SolarSystem.NOON_TICKS) / SolarSystem.DAY_TICKS) * (2.0 * Math.PI);
+		}
+
+		/** Rotation matrix mapping Planet Cube Frame -> Solar System Frame at {@code worldTicks}. */
+		public Matrix3d orientationAt(double worldTicks) {
+			return SolarSystem.planetToSpaceMatrix(this.orbitAngleAt(worldTicks), this.solarDayPhaseAt(worldTicks));
+		}
+
+		public Matrix3f orientationAtF(double worldTicks) {
+			return SolarSystem.planetToSpaceMatrixF(this.orbitAngleAt(worldTicks), this.solarDayPhaseAt(worldTicks));
+		}
+
+		public Quaterniond quaternionAt(double worldTicks) {
+			return SolarSystem.planetToSpaceQuat(this.orbitAngleAt(worldTicks), this.solarDayPhaseAt(worldTicks));
+		}
+
+		public double distanceToSqr(double x, double y, double z, double worldTicks) {
+			Vec3 p = this.positionAt(worldTicks);
+			double dx = x - p.x;
+			double dy = y - p.y;
+			double dz = z - p.z;
 			return dx * dx + dy * dy + dz * dz;
 		}
 	}
@@ -171,7 +240,8 @@ public final class PlanetRegistry {
 
 	public static synchronized void rebuildFromServer() {
 		SERVER_PLANETS.clear();
-		int extraIndex = 2;
+		int extraIndex = 0;
+		List<PlanetEntry> built = new ArrayList<>();
 		for (Map.Entry<ResourceKey<Level>, SeamLayout> e : SeamLayout.serverLevels().entrySet()) {
 			ResourceKey<Level> dim = e.getKey();
 			SeamLayout layout = e.getValue();
@@ -182,13 +252,17 @@ public final class PlanetRegistry {
 			int coreDepth = layout.coreDepth;
 
 			PlanetDefinition def = DEFINITIONS.get(dim);
-			double cx;
-			double cy;
-			double cz;
+			double orbitRadius;
+			double orbitY;
+			double orbitPeriodTicks;
+			double orbitPhaseDeg;
+			double rotationPeriodTicks;
+			double rotationPhaseDeg;
 			int atmoColor;
 			float atmoStrength;
 			boolean nether;
 			boolean hasClouds;
+			int cloudLayers;
 			float gravityMultiplier;
 			float airDensityMultiplier;
 			PlanetHazard hazard;
@@ -196,41 +270,54 @@ public final class PlanetRegistry {
 			boolean gasGiant;
 
 			if (def != null) {
-				cx = def.center().x;
-				cy = def.center().y;
-				cz = def.center().z;
+				orbitRadius = def.orbitRadius() > 0.0 ? def.orbitRadius() : Math.hypot(def.center().x, def.center().z);
+				if (orbitRadius <= 0.0) {
+					orbitRadius = dim.equals(Level.OVERWORLD) ? 4000.0 : dim.equals(Level.NETHER) ? 2000.0 : 6900.0 + extraIndex++ * 2000.0;
+				}
+				orbitY = def.orbitY();
+				orbitPeriodTicks = def.orbitPeriodTicks();
+				orbitPhaseDeg = def.orbitPhaseDeg();
+				rotationPeriodTicks = def.rotationPeriodTicks() > 1.0 ? def.rotationPeriodTicks() : SolarSystem.DAY_TICKS;
+				rotationPhaseDeg = def.rotationPhaseDeg();
 				atmoColor = def.atmosphereColor();
 				atmoStrength = def.atmosphereStrength();
 				nether = layout.nether || def.netherStyle();
 				hasClouds = def.hasClouds();
+				cloudLayers = hasClouds ? Math.max(1, def.cloudLayers()) : 0;
 				gravityMultiplier = def.gravityMultiplier();
 				airDensityMultiplier = def.airDensityMultiplier();
 				hazard = def.hazard();
 				visibleFromSpace = def.visibleFromSpace();
 				gasGiant = def.gasGiant();
 			} else {
+				orbitY = 0.0;
+				rotationPhaseDeg = 0.0;
 				if (dim.equals(Level.OVERWORLD)) {
-					cx = 0.0;
-					cy = 0.0;
-					cz = 0.0;
+					orbitRadius = 4000.0;
+					orbitPeriodTicks = 288000.0;
+					orbitPhaseDeg = 0.0;
+					rotationPeriodTicks = 24000.0;
 					atmoColor = 0x73A6FF;
-					atmoStrength = 0.60F;
+					atmoStrength = 0.65F;
 				} else if (dim.equals(Level.NETHER)) {
-					cx = 3000.0;
-					cy = 150.0;
-					cz = 0.0;
+					orbitRadius = 2000.0;
+					orbitPeriodTicks = 144000.0;
+					orbitPhaseDeg = 40.0;
+					rotationPeriodTicks = 48000.0;
 					atmoColor = 0x9E1B1B;
 					atmoStrength = 0.55F;
 				} else {
-					cx = extraIndex * 3000.0;
-					cy = 0.0;
-					cz = 0.0;
+					orbitRadius = 6900.0 + extraIndex * 2000.0;
+					orbitPeriodTicks = 576000.0 + extraIndex * 288000.0;
+					orbitPhaseDeg = -48.0 + extraIndex * 110.0;
+					rotationPeriodTicks = 24000.0;
 					extraIndex++;
 					atmoColor = 0x88CCFF;
-					atmoStrength = 0.50F;
+					atmoStrength = 0.55F;
 				}
 				nether = layout.nether;
 				hasClouds = !nether && atmoStrength > 0.0F;
+				cloudLayers = hasClouds ? 2 : 0;
 				gravityMultiplier = 1.0F;
 				airDensityMultiplier = 1.0F;
 				hazard = PlanetHazard.NONE;
@@ -238,12 +325,29 @@ public final class PlanetRegistry {
 				gasGiant = false;
 			}
 
-			SERVER_PLANETS.put(dim, new PlanetEntry(
-				dim, cx, cy, cz, layout.radius, layout.edgeRounding(),
-				exitRadius, entryRadius, atmoColor, atmoStrength, nether, hasClouds,
+			built.add(new PlanetEntry(
+				dim, orbitRadius, orbitY, orbitPeriodTicks, orbitPhaseDeg, rotationPeriodTicks, rotationPhaseDeg,
+				layout.radius, layout.edgeRounding(),
+				exitRadius, entryRadius, atmoColor, atmoStrength, nether, hasClouds, cloudLayers,
 				diameterChunks, deepslateDepth, coreDepth,
 				gravityMultiplier, airDensityMultiplier, hazard, visibleFromSpace, gasGiant
 			));
+		}
+
+		// Guarantee every planet's orbital envelope clears the Sun and never overlaps an inner planet's exit sphere.
+		built.sort(Comparator.comparingDouble(PlanetEntry::orbitRadius));
+		double minClearOuter = SolarSystem.SUN_CORONA_WARN_RADIUS + MIN_ORBIT_GAP;
+		for (PlanetEntry p : built) {
+			double minAllowed = minClearOuter + p.exitRadius();
+			double r = Math.max(p.orbitRadius(), minAllowed);
+			minClearOuter = r + p.exitRadius() + MIN_ORBIT_GAP;
+			PlanetEntry adjusted = r == p.orbitRadius() ? p : new PlanetEntry(
+				p.dimension(), r, p.orbitY(), p.orbitPeriodTicks(), p.orbitPhaseDeg(), p.rotationPeriodTicks(), p.rotationPhaseDeg(),
+				p.radius(), p.edgeRounding(), p.exitRadius(), p.entryRadius(), p.atmosphereColor(), p.atmosphereStrength(),
+				p.nether(), p.hasClouds(), p.cloudLayers(), p.diameterChunks(), p.deepslateDepth(), p.coreDepth(),
+				p.gravityMultiplier(), p.airDensityMultiplier(), p.hazard(), p.visibleFromSpace(), p.gasGiant()
+			);
+			SERVER_PLANETS.put(adjusted.dimension(), adjusted);
 		}
 	}
 
@@ -268,12 +372,12 @@ public final class PlanetRegistry {
 		return (client ? CLIENT_PLANETS : SERVER_PLANETS).get(dim);
 	}
 
-	public static synchronized @Nullable PlanetEntry closest(double x, double y, double z, boolean client) {
+	public static synchronized @Nullable PlanetEntry closest(double x, double y, double z, double worldTicks, boolean client) {
 		Map<ResourceKey<Level>, PlanetEntry> map = client ? CLIENT_PLANETS : SERVER_PLANETS;
 		PlanetEntry best = null;
 		double bestDistSqr = Double.POSITIVE_INFINITY;
 		for (PlanetEntry entry : map.values()) {
-			double d2 = entry.distanceToSqr(x, y, z);
+			double d2 = entry.distanceToSqr(x, y, z, worldTicks);
 			if (d2 < bestDistSqr) {
 				bestDistSqr = d2;
 				best = entry;

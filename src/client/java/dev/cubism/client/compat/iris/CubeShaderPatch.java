@@ -137,9 +137,12 @@ public final class CubeShaderPatch {
 		    uniform vec3 cubism_planetCenter;
 		    uniform float cubism_planetRadius;
 		    uniform float cubism_spaceRimStrength;
+		    uniform float cubism_mcFar;
 		    // The columns of the planet mesh, see PlanetView. Voxy binds no textures of the pack.
 		    #define CUBISM_PLANET
 		    uniform sampler2D cubism_planetTex;
+		    // Offscreen 6-face (3x2) reflection atlas of Cubism's real 3D planets, asteroid belt, and 3D Sun.
+		    uniform sampler2D cubism_skyReflTex;
 		    // From the storage frame of the face that draws into the one of the camera face. It is the identity except while a
 		    // folded face draws.
 		    uniform mat4 cubism_faceTurnMat4;
@@ -163,17 +166,19 @@ public final class CubeShaderPatch {
 		    // The sky color of Iris follows the time at the camera. The light that the sky gives a point follows the time of the
 		    // point, as vanilla dims the sky color of the full day: by the height of the sun.
 		    #define cubismSkyColor() (cubism_interplanetary != 0 ? vec3(0.20, 0.24, 0.34) : (cubism_active != 0 ? cubism_daySkyColor * clamp(sin(cubismSunAngle() * 6.28318531) * 2.0 + 0.5, 0.0, 1.0) : skyColor))
-		    float cubismSpacePlanetShadow(vec3 worldPos, vec3 sunDir) {
-		        vec3 p = worldPos - cubism_planetCenter;
-		        vec3 invDir = 1.0 / (sunDir + vec3(1e-6));
-		        vec3 t0 = (-cubism_planetRadius - p) * invDir;
-		        vec3 t1 = ( cubism_planetRadius - p) * invDir;
-		        vec3 tMin = min(t0, t1);
-		        vec3 tMax = max(t0, t1);
-		        float enterT = max(max(tMin.x, tMin.y), tMin.z);
-		        float exitT = min(min(tMax.x, tMax.y), tMax.z);
-		        if (exitT <= 0.0 || enterT > exitT) return 1.0;
-		        float penumbra = 1.0 - smoothstep(0.0, 28.0, exitT - enterT);
+		    float cubismSpacePlanetShadow(vec3 worldPos, vec3 sunDir, float distToSun) {
+		        vec3 oc = worldPos - cubism_planetCenter;
+		        float r = max(cubism_planetRadius * 1.12, 1.0);
+		        float b = dot(oc, sunDir);
+		        if (b >= 0.0) return 1.0;
+		        float c = dot(oc, oc) - r * r;
+		        float disc = b * b - c;
+		        if (disc <= 0.0) return 1.0;
+		        float sq = sqrt(disc);
+		        float enterT = -b - sq;
+		        float exitT = -b + sq;
+		        if (exitT <= 0.0 || enterT > distToSun) return 1.0;
+		        float penumbra = 1.0 - smoothstep(0.0, 32.0, exitT - max(enterT, 0.0));
 		        return mix(0.08, 1.0, penumbra);
 		    }
 		    // 0 on the ground, 1 well above the air. In orbit the air no longer lies between the camera and what it sees.
@@ -569,6 +574,22 @@ public final class CubeShaderPatch {
 			}
 			return source.replace(header, "vec3 GetAuroraBorealisFlat(vec3 viewPos, float VdotU, float dither) {") + CUBE_AURORA;
 		}
+		if (name.endsWith("/lib/colors/skyColors.glsl")) {
+			// On a cube face at local sunrise/sunset, Iris's global vanilla skyColor can drop to 0 while sunFactor > 0,
+			// turning Complementary's sunsetUpSkyColor / sunsetMiddleSkyColor pitch black. Use the face-local cubismSkyColor().
+			source = source
+				.replace("        vec3 skyColorSqrt = sqrt(skyColor);",
+					"""
+					        #ifdef CUBISM
+					            vec3 cubismSkyC = cubismSkyColor();
+					        #else
+					            vec3 cubismSkyC = skyColor;
+					        #endif
+					        vec3 skyColorSqrt = sqrt(cubismSkyC);""")
+				.replace("max(skyColor, sunFactor", "max(cubismSkyC, sunFactor")
+				.replace(", skyColor, invRainStrength2", ", cubismSkyC, invRainStrength2")
+				.replace("+ skyColor;", "+ cubismSkyC;");
+		}
 		if (name.endsWith("/lib/atmospherics/sky.glsl")) {
 			// Suppress nighttime moon glare (no planet has a moon) while keeping daytime sun glare.
 			source = source.replace(
@@ -606,7 +627,7 @@ public final class CubeShaderPatch {
 		}
 		if (name.endsWith("/lib/atmospherics/nightNebula.glsl")) {
 			source = source.replace("float nebulaFactor = pow2(max0(VdotU) * min1(nightFactor * 2.0))",
-				"float nebulaFactor = mix(pow2(max0(VdotU) * min1(nightFactor * 2.0)), cubismSpace() > 0.0 ? cubismPlanetMiss(viewPos) : 1.0, cubismSpace())")
+				"float nebulaFactor = mix(pow2(max0(VdotU) * min1(nightFactor * 2.0)), cubismSpace() > 0.0 ? cubismPlanetMiss(viewPos) : 1.0, smoothstep(0.25, 0.85, cubismSpace()))")
 				.replace("    return max(nebulaTexture.rgb * nebulaTexture.a, vec3(0.0));",
 					"""
 					    vec3 cubismNebula = max(nebulaTexture.rgb * nebulaTexture.a, vec3(0.0));
@@ -621,9 +642,9 @@ public final class CubeShaderPatch {
 		if (name.endsWith(STARS)) {
 			// In orbit the stars show by day and below the horizon of the ground under the camera. The planet hides them.
 			source = source.replace("    if (VdotU < 0.0) return vec3(0.0);\n", "    if (VdotU < 0.0 && cubismSpace() == 0.0) return vec3(0.0);\n")
-				.replace("    star *= min1(VdotU * 3.0) * max0(", "    star *= mix(min1(max0(VdotU) * 3.0), 1.0, cubismSpace()) * max0(")
+				.replace("    star *= min1(VdotU * 3.0) * max0(", "    star *= mix(min1(max0(VdotU) * 3.0), 1.0, smoothstep(0.25, 0.85, cubismSpace())) * max0(")
 				.replace("    star *= invRainFactor * pow2(pow2(invNoonFactor2)) * (1.0 - 0.5 * sunVisibility);\n",
-					"    star *= mix(invRainFactor * pow2(pow2(invNoonFactor2)) * (1.0 - 0.5 * sunVisibility), 1.0, cubismSpace());\n")
+					"    star *= mix(invRainFactor * pow2(pow2(invNoonFactor2)) * (1.0 - 0.5 * sunVisibility), 1.0, smoothstep(0.25, 0.85, cubismSpace()));\n")
 				.replace("    return 40.0 * star * vec3(0.38, 0.4, 0.5);",
 					"""
 					    vec3 cubismStarCol = vec3(0.38, 0.4, 0.5);
@@ -712,7 +733,10 @@ public final class CubeShaderPatch {
 				.replace("        if (shadowMult.r > 0.00001) {\n", """
 				        #ifdef CUBISM
 				            if (cubism_interplanetary != 0) {
-				                shadowMult *= cubismSpacePlanetShadow(playerPos + cubism_spaceCam, normalize(cubism_spaceSun));
+				                vec3 cubismWorldPos = playerPos + cubism_spaceCam;
+				                float cubismSunDist = length(cubismWorldPos);
+				                vec3 cubismSunWorld = cubismSunDist > 1.0 ? -cubismWorldPos / cubismSunDist : normalize(cubism_spaceSun);
+				                shadowMult *= cubismSpacePlanetShadow(cubismWorldPos, cubismSunWorld, cubismSunDist);
 				            }
 				        #endif
 				        if (shadowMult.r > 0.00001) {
@@ -723,10 +747,17 @@ public final class CubeShaderPatch {
 				    #if defined CUBISM && !defined VOXY_PATCH
 				        float cubismSpaceWeight = cubism_interplanetary != 0 ? 1.0 : smoothstep(0.75, 1.0, cubismSpace());
 				        float cubismPlanetLit = 1.0;
+				        vec3 cubismSpaceLightVec = lightVec;
 				        if (cubismSpaceWeight > 0.001) {
-				            cubismPlanetLit = cubism_interplanetary != 0 ? cubismSpacePlanetShadow(playerPos + cubism_spaceCam, normalize(cubism_spaceSun)) : 1.0;
+				            if (cubism_interplanetary != 0) {
+				                vec3 cubismWorldPos = playerPos + cubism_spaceCam;
+				                float cubismSunDist = length(cubismWorldPos);
+				                vec3 cubismSunWorld = cubismSunDist > 1.0 ? -cubismWorldPos / cubismSunDist : normalize(cubism_spaceSun);
+				                cubismPlanetLit = cubismSpacePlanetShadow(cubismWorldPos, cubismSunWorld, cubismSunDist);
+				                cubismSpaceLightVec = normalize(mat3(gbufferModelView) * cubismSunWorld);
+				            }
 				            directionShade = mix(directionShade, 0.90 + 0.10 * directionShade, cubismSpaceWeight);
-				            float cubismDirect = max(dot(normalM, lightVec), 0.0);
+				            float cubismDirect = max(dot(normalM, cubismSpaceLightVec), 0.0);
 				            shadowLightMult = mix(shadowLightMult, vec3((0.03 + 0.97 * cubismDirect) * cubismPlanetLit * skyLightShadowMult), cubismSpaceWeight);
 				            lightColorM = mix(lightColorM, lightColorM * vec3(1.38, 1.26, 1.08), cubismSpaceWeight);
 				            ambientColorM = mix(ambientColorM, vec3(0.11, 0.14, 0.21), cubismSpaceWeight);
@@ -737,8 +768,8 @@ public final class CubeShaderPatch {
 				    #if defined CUBISM && !defined VOXY_PATCH
 				        if (cubismSpaceWeight > 0.001 && cubism_spaceRimStrength > 0.001) {
 				            float cubismRimFresnel = pow(1.0 - clamp(dot(normalM, -nViewPos), 0.0, 1.0), 3.2);
-				            float cubismSunFacing = smoothstep(-0.25, 0.50, dot(normalM, lightVec));
-				            float cubismBackScatter = pow(max(dot(nViewPos, lightVec), 0.0), 3.5);
+				            float cubismSunFacing = smoothstep(-0.25, 0.50, dot(normalM, cubismSpaceLightVec));
+				            float cubismBackScatter = pow(max(dot(nViewPos, cubismSpaceLightVec), 0.0), 3.5);
 				            float cubismRimMask = cubismRimFresnel * (0.75 * cubismSunFacing + 0.25 * cubismBackScatter) * cubismPlanetLit * skyLightShadowMult * cubismSpaceWeight * cubism_spaceRimStrength;
 				            sceneLighting += vec3(1.05, 0.82, 0.46) * (cubismRimMask * 0.32);
 				        }
@@ -748,12 +779,12 @@ public final class CubeShaderPatch {
 				"""
 				    #if defined CUBISM && !defined VOXY_PATCH
 				        if (cubismSpaceWeight > 0.001) {
-				            vec3 cubismHalfRaw = lightVec - nViewPos;
+				            vec3 cubismHalfRaw = cubismSpaceLightVec - nViewPos;
 				            float cubismHalfLen = dot(cubismHalfRaw, cubismHalfRaw);
 				            float cubismNdotH = cubismHalfLen > 1e-6 ? max(dot(normalM, cubismHalfRaw * inversesqrt(cubismHalfLen)), 0.0) : 0.0;
 				            float cubismSpecPow = mix(40.0, 88.0, clamp(smoothnessG, 0.0, 1.0));
-				            float cubismSpec = pow(cubismNdotH, cubismSpecPow) * max(dot(normalM, lightVec), 0.0);
-				            float cubismRimGlint = pow(1.0 - clamp(dot(normalM, -nViewPos), 0.0, 1.0), 3.8) * smoothstep(-0.15, 0.55, dot(normalM, lightVec));
+				            float cubismSpec = pow(cubismNdotH, cubismSpecPow) * max(dot(normalM, cubismSpaceLightVec), 0.0);
+				            float cubismRimGlint = pow(1.0 - clamp(dot(normalM, -nViewPos), 0.0, 1.0), 3.8) * smoothstep(-0.15, 0.55, dot(normalM, cubismSpaceLightVec));
 				            float cubismMatBoost = 0.35 + 0.90 * clamp(smoothnessG, 0.0, 1.0);
 				            lightHighlight += vec3(1.25, 1.06, 0.72) * (cubismSpec * 0.28 * cubismMatBoost + cubismRimGlint * 0.10 * cubism_spaceRimStrength) * cubismPlanetLit * skyLightShadowMult * cubismSpaceWeight;
 				        }
@@ -828,6 +859,17 @@ public final class CubeShaderPatch {
 					"#if defined NETHER_STORM || defined COLORED_LIGHT_FOG || defined CUBISM"
 				)
 				.replace(
+					"        lViewPos1 = min(lViewPos1, length(viewPos1Lod.xyz));\n    #endif",
+					"""
+					        lViewPos1 = min(lViewPos1, length(viewPos1Lod.xyz));
+					    #endif
+					    #if defined CUBISM && defined DISTANT_HORIZONS
+					        if (cubism_active != 0 && z0 < 1.0 && z1 == 1.0 && z1lod >= 1.0) {
+					            lViewPos1 = min(lViewPos1, lViewPos + 24.0);
+					            z1lod = 0.9999;
+					        }
+					    #endif""")
+				.replace(
 					"    #ifdef NETHER_STORM\n        color = mix(color, volumetricEffect.rgb, volumetricEffect.a);\n    #endif",
 					"""
 					    #ifdef NETHER_STORM
@@ -883,7 +925,9 @@ public final class CubeShaderPatch {
 					""");
 		}
 		if (name.endsWith("/program/dh_water.glsl")) {
-			source = source.replace("max(length(playerPos.xz), abs(playerPos.y) * 2.0)", "cubismBorderDist(playerPos)")
+			source = source.replace("    if (texture2D(depthtex0, screenPos.xy).r < 1.0) discard;\n", "")
+				.replace("max(length(playerPos.xz), abs(playerPos.y) * 2.0)", "cubismBorderDist(playerPos)")
+				.replace("dhDepthTex, dither, skyLightFactor", "dhDepthTex1, dither, skyLightFactor")
 				.replace("    vec3 nViewPos = normalize(viewPos);\n",
 					"""
 					    if (cubism_dhActive != 0) {
@@ -892,6 +936,18 @@ public final class CubeShaderPatch {
 					        vec3 cubismLat = abs(cubismCube) * (vec3(1.0) - abs(cubismFaceUp));
 					        if (max(abs(cubismCube.x), max(abs(cubismCube.y), abs(cubismCube.z))) > cubism_dhLimit
 					            || dot(cubismCube, cubismFaceUp) < max(cubismLat.x, max(cubismLat.y, cubismLat.z))) discard;
+					        float cubismMcDepth = texture2D(depthtex0, screenPos.xy).r;
+					        if (cubismMcDepth < 1.0) {
+					            float cubismFar = max(cubism_mcFar, far * 4.0);
+					            float cubismMcLinZ = (2.0 * near * cubismFar) / (cubismFar + near - (cubismMcDepth * 2.0 - 1.0) * (cubismFar - near));
+					            vec3 cubismMcView = viewPos * (cubismMcLinZ / max(-viewPos.z, 0.001));
+					            vec3 cubismMcCube = (cubism_cubeFromView * vec4(cubismMcView, 1.0)).xyz;
+					            vec3 cubismMcLat = abs(cubismMcCube) * (vec3(1.0) - abs(cubismFaceUp));
+					            bool cubismMcSameFace = dot(cubismMcCube, cubismFaceUp) >= max(cubismMcLat.x, max(cubismMcLat.y, cubismMcLat.z)) - 1.0;
+					            if (cubismMcSameFace || cubismMcLinZ < -viewPos.z - 0.5) discard;
+					        }
+					    } else if (texture2D(depthtex0, screenPos.xy).r < 1.0) {
+					        discard;
 					    }
 					    vec3 nViewPos = normalize(viewPos);
 					""");
@@ -966,6 +1022,18 @@ public final class CubeShaderPatch {
 				                #endif
 				            #endif
 				""");
+			// Store the real rendered skybox (3D asteroid belt, 3D planets, 3D sun, stars, clouds) in waterRefColor (colortex5/gaux2)
+			// for sky pixels so water and PBR shaders can sample real screen-space skybox reflections instead of procedural approximations.
+			source = source.replace(
+				"    waterRefColor = sqrt(waterRefColor) * 0.5;\n",
+				"""
+				    #ifdef CUBISM
+				        if (cubism_active != 0 && skyFade > 0.999) {
+				            waterRefColor = max(color.rgb, vec3(0.0));
+				        }
+				    #endif
+				    waterRefColor = sqrt(waterRefColor) * 0.5;
+				""");
 		}
 		if (name.endsWith("/lib/lighting/cloudShadows.glsl")) {
 			source = source.replace("    float GetCloudShadow(vec3 playerPos, vec3 worldGeoNormal) {\n", CLOUD_SHADOW_LAYER + "    float GetCloudShadow(vec3 playerPos, vec3 worldGeoNormal) {\n"
@@ -987,7 +1055,85 @@ public final class CubeShaderPatch {
 			source = source
 				.replace("normalize(mat3(gbufferModelViewInverse) * normalMR)", "normalize(cubism_normalOut(normalMR))")
 				.replace("dot(playerPos, worldNormalMR)", "dot(cubism_normalOut(mat3(gbufferModelView) * playerPos), worldNormalMR)")
-				.replace("normalize(mat3(gbufferModelViewInverse) * nViewPosR)", "normalize(cubism_normalOut(nViewPosR))");
+				.replace("normalize(mat3(gbufferModelViewInverse) * nViewPosR)", "normalize(cubism_normalOut(nViewPosR))")
+				.replace(
+					"void AddBackgroundReflection(",
+					"""
+					#if defined CUBISM && !defined VOXY_PATCH
+					    vec4 cubismSampleSkyAtlas(vec3 dir) {
+					        vec3 a = abs(dir);
+					        vec2 tile;
+					        vec2 ndc;
+					        if (a.x >= a.y && a.x >= a.z) {
+					            if (dir.x >= 0.0) { tile = vec2(0.0, 0.0); ndc = vec2( dir.z,  dir.y) / a.x; }
+					            else              { tile = vec2(1.0, 0.0); ndc = vec2(-dir.z,  dir.y) / a.x; }
+					        } else if (a.y >= a.z) {
+					            if (dir.y >= 0.0) { tile = vec2(2.0, 0.0); ndc = vec2(-dir.x, -dir.z) / a.y; }
+					            else              { tile = vec2(0.0, 1.0); ndc = vec2(-dir.x,  dir.z) / a.y; }
+					        } else {
+					            if (dir.z >= 0.0) { tile = vec2(1.0, 1.0); ndc = vec2(-dir.x,  dir.y) / a.z; }
+					            else              { tile = vec2(2.0, 1.0); ndc = vec2( dir.x,  dir.y) / a.z; }
+					        }
+					        vec2 uv = clamp(ndc * 0.5 + 0.5, vec2(0.0015), vec2(0.9985));
+					        return texture2D(cubism_skyReflTex, (tile + uv) / vec2(3.0, 2.0));
+					    }
+					    void cubismApplyRealSkyReflection(inout vec3 skyReflection, vec3 nViewPosR, float RVdotU, float RVdotS, float smoothness, vec3 extraSpec) {
+					        if (cubism_active == 0) return;
+					        float cubismRealMask = 0.0;
+					        vec3 cubismRealSky = vec3(0.0);
+					        vec4 cubismSkyClip = gbufferProjection * vec4(nViewPosR, 0.0);
+					        if (cubismSkyClip.w > 0.001) {
+					            vec2 cubismSkyUv = cubismSkyClip.xy / cubismSkyClip.w * 0.5 + 0.5;
+					            if (cubismSkyUv.x > 0.0 && cubismSkyUv.x < 1.0 && cubismSkyUv.y > 0.0 && cubismSkyUv.y < 1.0) {
+					                #ifdef DH_WATER
+					                    bool cubismIsSky = texture2D(depthtex0, cubismSkyUv).r >= 0.9999;
+					                #else
+					                    bool cubismIsSky = texture2D(depthtex1, cubismSkyUv).r >= 0.9999;
+					                #endif
+					                #ifdef DISTANT_HORIZONS
+					                    cubismIsSky = cubismIsSky && texture2D(dhDepthTex1, cubismSkyUv).r >= 0.9999;
+					                #endif
+					                if (cubismIsSky) {
+					                    vec2 cubismEdge = smoothstep(vec2(0.0), vec2(0.03), cubismSkyUv) * smoothstep(vec2(1.0), vec2(0.97), cubismSkyUv);
+					                    cubismRealMask = cubismEdge.x * cubismEdge.y;
+					                    #ifdef COMPOSITE
+					                        float cubismLod = max((1.0 - smoothness) * 3.0, 0.0);
+					                        cubismRealSky = pow2(texture2DLod(colortex5, cubismSkyUv, cubismLod).rgb * 2.0);
+					                    #else
+					                        cubismRealSky = pow2(texture2D(gaux2, cubismSkyUv).rgb * 2.0);
+					                    #endif
+					                }
+					            }
+					        }
+					        // Off-screen real sky reflection from Cubism's 6-face offscreen atlas (real 3D planets, asteroid belt, and 3D Sun).
+					        if (cubismRealMask < 0.999) {
+					            vec3 cubismFaceDir = normalize(cubism_viewToFeet * nViewPosR);
+					            vec4 cubismAtlas = cubismSampleSkyAtlas(cubismFaceDir);
+					            float cubismHVis = mix(smoothstep(-0.02, 0.06, RVdotU), 1.0, cubismSpace());
+					            skyReflection = skyReflection * (1.0 - clamp(cubismAtlas.a, 0.0, 1.0) * cubismHVis) + cubismAtlas.rgb * cubismHVis;
+					        }
+					        if (cubismRealMask > 0.001) {
+					            skyReflection = mix(skyReflection, cubismRealSky + extraSpec, cubismRealMask);
+					        }
+					    }
+					#endif
+					void AddBackgroundReflection(""")
+				.replace(
+					"            skyReflection *= skyLightFactor;\n",
+					"""
+					            #if defined CUBISM && !defined VOXY_PATCH
+					                cubismApplyRealSkyReflection(skyReflection, nViewPosR, RVdotU, RVdotS, smoothness, vec3(0.0));
+					            #endif
+					            skyReflection *= skyLightFactor;
+					""")
+				.replace(
+					"                skyReflection = mix(color * 0.5, skyReflection, skyLightFactor);\n",
+					"""
+					                #if defined CUBISM && !defined VOXY_PATCH
+					                    cubismApplyRealSkyReflection(skyReflection, nViewPosR, RVdotU, RVdotS, smoothness, specularHighlight * highlightColor * shadowMult * highlightMult * invRainFactor);
+					                #endif
+					                skyReflection = mix(color * 0.5, skyReflection, skyLightFactor);
+					""");
 		}
 		if (name.endsWith("/lib/materials/materialMethods/refraction.glsl")) {
 			// The refraction is drawn once for the whole view, in the frame of the camera face. There the water of a folded
@@ -1008,15 +1154,32 @@ public final class CubeShaderPatch {
 		if (name.endsWith("/lib/materials/materialMethods/reflections.glsl")) {
 			// Water is flat, so its sky reflection is measured from the up of its own face. The rounded up of the pack is
 			// tilted near an edge, and a folded face has to use the matrix it draws with.
+			// Use rfragpos (already unprojected with dhProjectionInverse for DH hits) for possibleReflection and require DH hits
+			// to sit clearly above the water surface (> 1.25 blocks) so DH ocean LODs (y=63.0 vs vanilla water 62.88) and
+			// underwater seabed never self-reflect dark gaux2 bars at grazing angles near planet edges.
 			source = source.replace("    float RVdotU = dot(nViewPosR, upVec);",
 				"""
 				    #if defined GBUFFERS_WATER && defined CUBISM
 				        float RVdotU = dot(nViewPosR, cubism_active != 0 ? normalize(gbufferModelView[1].xyz) : upVec);
 				    #else
 				        float RVdotU = dot(nViewPosR, upVec);
-				    #endif""");
+				    #endif""")
+				.replace("float sampleDepth = 1.0;", "float sampleDepth = 1.0; bool cubismHitDh = false;")
+				.replace("sampleDepth = texture2D(depthtex, refPos.xy).r;", "cubismHitDh = false; sampleDepth = texture2D(depthtex, refPos.xy).r;")
+				.replace("rfragpos = nvec3(dhProjectionInverse * vec4(vec3(refPos.xy, sampleDepth) * 2.0 - 1.0, 1.0));",
+					"cubismHitDh = true; rfragpos = nvec3(dhProjectionInverse * vec4(vec3(refPos.xy, sampleDepth) * 2.0 - 1.0, 1.0));")
+				.replace("vec3 viewRefPos = ScreenToView(refPos);", "vec3 viewRefPos = rfragpos;")
+				.replace("bool possibleReflection = dot(normalize(viewRefPos - start), geoNormal) > 0.0;",
+					"bool possibleReflection = cubismHitDh ? dot(viewRefPos - start, geoNormal) > 1.25 : dot(normalize(viewRefPos - start), geoNormal) > 0.0;")
+				.replace("float lViewPosR = length(viewPosR);", "float lViewPosR = length(viewPosR); float cubismMinReflY = 0.0;")
+				.replace("float z1RDH = texture2D(dhDepthTex, screenPosR.xy).x;", "float z1RDH = texture2D(dhDepthTex1, screenPosR.xy).x;")
+				.replace("lViewPosR = min(lViewPosR, length(viewPos1DH.xyz));",
+					"float lViewPos1DH = length(viewPos1DH.xyz); if (z1RDH < 1.0 && (z1R >= 1.0 || lViewPos1DH < lViewPosR)) { lViewPosR = lViewPos1DH; viewPosR = viewPos1DH.xyz; cubismMinReflY = 1.25; }")
+				.replace("if (z1R < 0.9999 && lViewPos <= 2.0 + lViewPosR) {",
+					"if (z1R < 0.9999 && lViewPos <= 2.0 + lViewPosR && dot(viewPosR - viewPos, geoNormal) > cubismMinReflY) {");
 		}
-		if (name.endsWith("/program/gbuffers_water.glsl") || name.endsWith("/program/gbuffers_terrain.glsl")) {
+		if (name.endsWith("/program/gbuffers_water.glsl") || name.endsWith("/program/gbuffers_terrain.glsl")
+			|| name.endsWith("/program/dh_water.glsl") || name.endsWith("/program/dh_terrain.glsl")) {
 			// The normal matrix of the pack comes from the global model view matrix of Iris, which is the one of the camera
 			// face. The model view matrix of the draw carries the fold of a face next to it, so the normals follow it.
 			source = source.replace("gl_NormalMatrix", "mat3(gl_ModelViewMatrix)");
@@ -1056,6 +1219,21 @@ public final class CubeShaderPatch {
 				    }
 				#endif
 				""");
+			source = source.replace(
+				"                float waterFog = max0(1.0 - exp(lViewPosDifM * 0.075));\n                color.a *= 0.25 + 0.75 * waterFog;",
+				"""
+				                float waterFog = max0(1.0 - exp(lViewPosDifM * 0.075));
+				                color.a *= 0.25 + 0.75 * waterFog;
+				                #if defined CUBISM && defined GBUFFERS_WATER
+				                    // Near a cube edge, the 45-degree wedge clips the local seabed so depthT == 1.0 even 15m away.
+				                    // Make deep edge ocean opaque to both background sky/DH and behind-water volumetric shafts so DH's
+				                    // moving near-plane clip never draws a hard horizontal line across the sea.
+				                    if (cubism_active != 0 && depthT == 1.0) {
+				                        float cubismDeepBlend = smoothstep(far * 0.92, far * 0.78, lViewPos);
+				                        color.a = mix(color.a, 0.99, cubismDeepBlend);
+				                        translucentMult.rgb = mix(translucentMult.rgb, vec3(0.0), cubismDeepBlend);
+				                    }
+				                #endif""");
 			source = source.replace("// ============================== End of Step 4 ============================== //",
 				"""
 				#ifdef CUBISM
@@ -1100,10 +1278,14 @@ public final class CubeShaderPatch {
 				String defines = program.startsWith("dh_") ? "#define CUBISM_POINT_UP\n#define CUBISM_DH\n" : "#define CUBISM_POINT_UP\n";
 				String patched = replaceUp(source, "cubismPointUp()");
 				if (!program.startsWith("voxy_")) {
-					patched = patched.replace(
-						"float SdotU = dot(sunVec, upVec);",
-						"#ifdef CUBISM\nfloat SdotU = cubism_interplanetary != 0 ? 1.0 : dot(sunVec, upVec);\n#else\nfloat SdotU = dot(sunVec, upVec);\n#endif"
-					);
+					// Interpolate per-vertex rounded upVec smoothly across large greedy-meshed quads instead of flat-shading by provoking vertex.
+					patched = patched
+						.replace("flat in vec3 upVec, ", "in vec3 upVec;\nflat in vec3 ")
+						.replace("flat out vec3 upVec, ", "out vec3 upVec;\nflat out vec3 ")
+						.replace(
+							"float SdotU = dot(sunVec, upVec);",
+							"#ifdef CUBISM\nfloat SdotU = cubism_interplanetary != 0 ? 1.0 : dot(sunVec, normalize(upVec));\n#else\nfloat SdotU = dot(sunVec, upVec);\n#endif"
+						);
 				}
 				return prependDefines(patched, defines);
 			}
@@ -1526,13 +1708,20 @@ public final class CubeShaderPatch {
 			return new Matrix4f(cubeFromFeet()).mul(feetFromView);
 		});
 		uniforms.uniformMatrix(UniformUpdateFrequency.PER_FRAME, "cubism_celestialFrameMat4", () -> {
-			// Rows: the side, the axis and the sun, so that y is the pole of the sky.
+			Matrix3f viewToStorage = new Matrix3f().set(new Matrix4f(CapturedRenderingState.INSTANCE.getGbufferModelView())).transpose();
+			if (CubeSky.interplanetary()) {
+				return new Matrix4f(viewToStorage);
+			}
+			Matrix3f starRot = CubeSky.starRotation();
+			if (starRot != null) {
+				// starRot maps Solar -> CameraFace; its transpose maps CameraFace -> Solar so stars stay fixed in space.
+				return new Matrix4f(new Matrix3f(starRot).transpose().mul(viewToStorage));
+			}
 			Matrix3f celestial = CubeSky.celestial();
 			Matrix3f rows = celestial == null ? new Matrix3f() : new Matrix3f(celestial).transpose();
 			Vector3f axis = rows.getRow(2, new Vector3f());
 			Vector3f sun = rows.getRow(1, new Vector3f());
 			rows.setRow(1, axis).setRow(2, sun);
-			Matrix3f viewToStorage = new Matrix3f().set(new Matrix4f(CapturedRenderingState.INSTANCE.getGbufferModelView())).transpose();
 			return new Matrix4f(rows.mul(viewToStorage));
 		});
 		uniforms.uniformMatrix(UniformUpdateFrequency.PER_FRAME, "cubism_viewToFeetMat4",
@@ -1571,8 +1760,9 @@ public final class CubeShaderPatch {
 		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cubism_orbit", CubeSky::orbit);
 		uniforms.uniform3f(UniformUpdateFrequency.PER_FRAME, "cubism_spaceSun", () -> new Vector3f(CubeSky.sun()));
 		uniforms.uniform3f(UniformUpdateFrequency.PER_FRAME, "cubism_spaceCam", () -> new Vector3f(CubeSky.interplanetaryCam()));
-		uniforms.uniform3f(UniformUpdateFrequency.PER_FRAME, "cubism_planetCenter", CubeSky::overworldCenter);
-		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cubism_planetRadius", CubeSky::overworldRadius);
+		uniforms.uniform3f(UniformUpdateFrequency.PER_FRAME, "cubism_planetCenter", CubeSky::closestPlanetCenter);
+		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cubism_planetRadius", CubeSky::closestPlanetRadius);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cubism_spaceRimStrength", () -> dev.cubism.client.ClientConfig.spaceRimLightStrength);
+		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cubism_mcFar", () -> Minecraft.getInstance().gameRenderer.getDepthFar());
 	}
 }

@@ -3,13 +3,13 @@ package dev.cubism.space;
 import dev.cubism.CubismMod;
 import dev.cubism.compat.sable.SableCommonLink;
 import dev.cubism.cube.SeamLayout;
-import dev.cubism.seam.SeamCrossing;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Quaterniond;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -19,7 +19,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Handles orbital border hysteresis transitions between each Planet's local {@link SeamLayout#SPACE}
- * and {@code cubism:space} for standalone players and contraption assemblies.
+ * and {@code cubism:space} for standalone players and contraption assemblies, accounting for each
+ * planet's live orbital position and axial spin so entry/exit always matches the visual face.
  */
 public final class SpaceTransition {
 	private static final long COOLDOWN_TICKS = 20L;
@@ -46,9 +47,10 @@ public final class SpaceTransition {
 		return new Vec3(SeamLayout.SPACE_X + 0.5, layout.centerY + 0.5, 0.5);
 	}
 
-	/** Checks standalone (unmounted / non-contraption) players for orbital border crossings. */
+	/** Checks standalone (unmounted / non-contraption) players for orbital border crossings and solar corona repulsion. */
 	public static void tick(ServerLevel level) {
 		long now = level.getGameTime();
+		double worldTicks = SolarSystem.worldTicks(level);
 		if (PlanetRegistry.isSpace(level)) {
 			List<ServerPlayer> players = new ArrayList<>(level.players());
 			for (ServerPlayer player : players) {
@@ -58,18 +60,34 @@ public final class SpaceTransition {
 				if (CubismMod.SABLE && SableCommonLink.isAboardSubLevel(player)) {
 					continue;
 				}
-				PlanetRegistry.PlanetEntry closest = PlanetRegistry.closest(player.getX(), player.getY(), player.getZ(), false);
+				// Gentle solar-wind repulsion so standalone players cannot clip inside the central Sun mesh.
+				Vec3 fromSun = player.position().subtract(SolarSystem.SUN_CENTER);
+				double sunDist = fromSun.length();
+				if (sunDist < SolarSystem.SUN_PUSH_RADIUS && !player.isSpectator()) {
+					Vec3 outward = sunDist > 1.0E-3 ? fromSun.scale(1.0 / sunDist) : new Vec3(1.0, 0.0, 0.0);
+					double push = 0.28 + 0.9 * Mth.clamp((SolarSystem.SUN_PUSH_RADIUS - sunDist) / 120.0, 0.0, 1.0);
+					player.setDeltaMovement(player.getDeltaMovement().add(outward.scale(push)));
+					player.hurtMarked = true;
+				}
+
+				PlanetRegistry.PlanetEntry closest = PlanetRegistry.closest(player.getX(), player.getY(), player.getZ(), worldTicks, false);
 				if (closest == null) {
 					continue;
 				}
-				Vec3 offset = player.position().subtract(closest.center());
-				if (offset.length() <= closest.entryRadius()) {
+				Vec3 planetPos = closest.positionAt(worldTicks);
+				Vec3 spaceOffset = player.position().subtract(planetPos);
+				if (spaceOffset.length() <= closest.entryRadius()) {
 					ServerLevel dst = level.getServer().getLevel(closest.dimension());
 					SeamLayout dstLayout = dst == null ? null : SeamLayout.of(dst);
 					if (dst != null && dstLayout != null) {
-						Vec3 targetPos = localSpaceOrigin(dstLayout).add(offset);
+						Quaterniond qToPlanet = closest.quaternionAt(worldTicks).conjugate();
+						Vec3 localOffset = SolarSystem.rotate(qToPlanet, spaceOffset);
+						Vec3 targetPos = localSpaceOrigin(dstLayout).add(localOffset);
+						Vec3 relVel = player.getDeltaMovement().subtract(closest.orbitalVelocityPerTick(worldTicks));
+						Vec3 targetVel = SolarSystem.rotate(qToPlanet, relVel);
+						float[] look = SolarSystem.rotateLook(qToPlanet, player.getYRot(), player.getXRot());
 						net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player, new dev.cubism.network.CubeNetworking.SeamlessTransitionPayload(true));
-						teleportEntity(player, dst, targetPos, player.getDeltaMovement(), now);
+						teleportEntity(player, dst, targetPos, targetVel, look[0], look[1], now);
 					}
 				}
 			}
@@ -99,20 +117,31 @@ public final class SpaceTransition {
 			if (!layout.inSpace(Mth.floor(player.getX()), Mth.floor(player.getZ()))) {
 				continue;
 			}
-			Vec3 offset = layout.cubeOffset(SeamLayout.SPACE, player.getX(), player.getY(), player.getZ());
-			if (offset.length() >= planet.exitRadius()) {
-				Vec3 targetPos = planet.center().add(offset);
+			Vec3 localOffset = layout.cubeOffset(SeamLayout.SPACE, player.getX(), player.getY(), player.getZ());
+			if (localOffset.length() >= planet.exitRadius()) {
+				Vec3 planetPos = planet.positionAt(worldTicks);
+				Quaterniond qToSpace = planet.quaternionAt(worldTicks);
+				Vec3 targetPos = planetPos.add(SolarSystem.rotate(qToSpace, localOffset));
+				Vec3 targetVel = SolarSystem.rotate(qToSpace, player.getDeltaMovement()).add(planet.orbitalVelocityPerTick(worldTicks));
+				float[] look = SolarSystem.rotateLook(qToSpace, player.getYRot(), player.getXRot());
 				net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player, new dev.cubism.network.CubeNetworking.SeamlessTransitionPayload(true));
-				teleportEntity(player, spaceLevel, targetPos, player.getDeltaMovement(), now);
+				teleportEntity(player, spaceLevel, targetPos, targetVel, look[0], look[1], now);
 			}
 		}
 	}
 
 	/** Transfers an entity across dimensions preserving its velocity and orientation. */
 	public static Entity teleportEntity(Entity entity, ServerLevel dst, Vec3 dstPos, Vec3 velocity, long gameTime) {
+		return teleportEntity(entity, dst, dstPos, velocity, entity.getYRot(), entity.getXRot(), gameTime);
+	}
+
+	/** Transfers an entity across dimensions with an explicit target velocity and look orientation. */
+	public static Entity teleportEntity(
+		Entity entity, ServerLevel dst, Vec3 dstPos, Vec3 velocity, float yRot, float xRot, long gameTime
+	) {
 		markCooldown(entity.getUUID(), gameTime);
 		DimensionTransition transition = new DimensionTransition(
-			dst, dstPos, velocity, entity.getYRot(), entity.getXRot(), DimensionTransition.DO_NOTHING
+			dst, dstPos, velocity, yRot, xRot, DimensionTransition.DO_NOTHING
 		);
 		Entity moved = entity.changeDimension(transition);
 		if (moved != null) {

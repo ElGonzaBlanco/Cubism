@@ -32,17 +32,19 @@ public abstract class DhGlShaderMixin {
 		    return vec3(1.0, 0.0, 0.0);
 		}
 
-		float cubismSpacePlanetShadow(vec3 worldPos, vec3 sunDir) {
-		    vec3 p = worldPos - uCubismPlanetCenter;
-		    vec3 invDir = 1.0 / (sunDir + vec3(1e-6));
-		    vec3 t0 = (-uCubismPlanetRadius - p) * invDir;
-		    vec3 t1 = ( uCubismPlanetRadius - p) * invDir;
-		    vec3 tMin = min(t0, t1);
-		    vec3 tMax = max(t0, t1);
-		    float enterT = max(max(tMin.x, tMin.y), tMin.z);
-		    float exitT = min(min(tMax.x, tMax.y), tMax.z);
-		    if (exitT <= 0.0 || enterT > exitT) return 1.0;
-		    float penumbra = 1.0 - smoothstep(0.0, 28.0, exitT - enterT);
+		float cubismSpacePlanetShadow(vec3 worldPos, vec3 sunDir, float distToSun) {
+		    vec3 oc = worldPos - uCubismPlanetCenter;
+		    float r = max(uCubismPlanetRadius * 1.12, 1.0);
+		    float b = dot(oc, sunDir);
+		    if (b >= 0.0) return 1.0;
+		    float c = dot(oc, oc) - r * r;
+		    float disc = b * b - c;
+		    if (disc <= 0.0) return 1.0;
+		    float sq = sqrt(disc);
+		    float enterT = -b - sq;
+		    float exitT = -b + sq;
+		    if (exitT <= 0.0 || enterT > distToSun) return 1.0;
+		    float penumbra = 1.0 - smoothstep(0.0, 32.0, exitT - max(enterT, 0.0));
 		    return mix(0.08, 1.0, penumbra);
 		}
 		""";
@@ -62,13 +64,15 @@ public abstract class DhGlShaderMixin {
 		        applyNoise(fragColor, viewDist);
 		    }
 		    if (uCubismSpace != 0) {
-		        vec3 sunDir = normalize(uCubismSpaceSun);
+		        vec3 worldPos = vertexWorldPos + uCubismCamPos;
+		        float sunDist = length(worldPos);
+		        vec3 sunDir = sunDist > 1.0 ? -worldPos / sunDist : normalize(uCubismSpaceSun);
 		        vec3 viewDir = normalize(-vertexWorldPos);
 		        vec3 n = cubismSpaceNormal(vNormalIndex);
 		        float ndotl = dot(n, sunDir);
 		        float direct = max(ndotl, 0.0);
 		        float wrap = clamp(ndotl * 0.5 + 0.5, 0.0, 1.0);
-		        float shadow = cubismSpacePlanetShadow(vertexWorldPos + uCubismCamPos, sunDir);
+		        float shadow = cubismSpacePlanetShadow(worldPos, sunDir, sunDist);
 		        float fresnel = pow(1.0 - clamp(dot(n, viewDir), 0.0, 1.0), 2.8);
 		        float sunRimGate = 0.65 * smoothstep(-0.35, 0.45, ndotl) + 0.35 * pow(max(dot(-viewDir, sunDir), 0.0), 2.5);
 		        vec3 spaceLight = vec3(0.11, 0.14, 0.22) * (0.90 + 0.30 * wrap)
@@ -95,7 +99,7 @@ public abstract class DhGlShaderMixin {
 			String normalized = src.replace("\r\n", "\n");
 			String patched = normalized
 				.replace("out vec4 vertexColor;\n", "out vec4 vertexColor;\nout vec3 vCubismBlockLight;\n")
-				.replace("uniform bool uHasOffsetData;\n", "uniform bool uHasOffsetData;\nuniform int uCubismSpace;\n")
+				.replace("uniform bool uIsWhiteWorld;\n", "uniform bool uIsWhiteWorld;\nuniform int uCubismSpace;\n")
 				.replace(
 					"    vertexColor = vec4(texture(uLightMap, vec2(skyLight, blockLight)).xyz, 1.0);",
 					"    vCubismBlockLight = texture(uLightMap, vec2(0.03125, blockLight)).xyz;\n"

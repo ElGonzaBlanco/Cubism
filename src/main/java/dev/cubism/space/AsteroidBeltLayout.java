@@ -3,16 +3,17 @@ package dev.cubism.space;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Shared deterministic asteroid belt placement and shape math used by both {@code SpaceChunkGenerator} (server)
- * and {@code AsteroidRingView} (client skybox), ensuring skybox asteroids match real voxel asteroids 1:1.
+ * Shared deterministic Solar Main Asteroid Belt placement and shape math used by both {@code SpaceChunkGenerator}
+ * (server) and {@code AsteroidRingView} (client skybox), ensuring skybox asteroids match real voxel asteroids 1:1
+ * in a flat ecliptic ring around the central Sun at {@code (0, 0, 0)} between Overworld and Gas Giant.
  */
 public final class AsteroidBeltLayout {
-	public static final double R_INNER = 820.0;
-	public static final double R_OUTER = 1280.0;
-	public static final int CELL_SIZE = 40;
+	public static final double R_INNER = 5300.0;
+	public static final double R_OUTER = 5700.0;
+	public static final int CELL_SIZE = 56;
 	public static final int BELT_MAX_Y = 40;
 	public static final int MAX_ASTEROID_RADIUS = 13;
-	public static final int GRID_MAX_XZ = 33; // ceil((1280 + 20) / 40)
+	public static final int GRID_MAX_XZ = 103; // ceil((5700 + 20) / 56)
 
 	public record AsteroidCell(double ax, double ay, double az, double radius) {}
 
@@ -21,7 +22,7 @@ public final class AsteroidBeltLayout {
 	public static @Nullable AsteroidCell sampleCell(long beltSeed, int gx, int gy, int gz) {
 		long s = mix64(beltSeed ^ (gx * 0x9E3779B97F4A7C15L) ^ (gy * 0xBF58476D1CE4E5B9L) ^ (gz * 0x94D049BB133111EBL));
 		float chance = nextFloat(s);
-		if (chance >= 0.22F) {
+		if (chance >= 0.14F) {
 			return null;
 		}
 		s = mix64(s);
@@ -33,9 +34,9 @@ public final class AsteroidBeltLayout {
 		s = mix64(s);
 		double jr = nextDouble(s);
 
-		double ax = gx * (double) CELL_SIZE + 20.0 + jx * 16.0;
+		double ax = gx * (double) CELL_SIZE + (CELL_SIZE * 0.5) + jx * 22.0;
 		double ay = gy * 28.0 + jy * 20.0;
-		double az = gz * (double) CELL_SIZE + 20.0 + jz * 16.0;
+		double az = gz * (double) CELL_SIZE + (CELL_SIZE * 0.5) + jz * 22.0;
 
 		double ad = Math.hypot(ax, az);
 		if (ad < R_INNER || ad > R_OUTER || ay < -BELT_MAX_Y + 8.0 || ay > BELT_MAX_Y - 8.0) {

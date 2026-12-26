@@ -88,6 +88,7 @@ public abstract class LevelRendererMixin {
 		SeamRenderer.reset();
 		CubeClouds.close();
 		CubeSky.close();
+		dev.cubism.client.render.SkyReflectionAtlas.close();
 	}
 
 	@Inject(method = {"blockChanged", "setBlocksDirty"}, at = @At("HEAD"))
@@ -264,11 +265,12 @@ public abstract class LevelRendererMixin {
 			return;
 		}
 		if (dev.cubism.space.PlanetRegistry.isSpace(this.level)) {
-			double ticks = this.level.getDayTime() + (this.level.tickRateManager().runsNormally() ? partialTicks : 0.0F);
-			SeamLayout overworld = SeamLayout.ofClient(net.minecraft.world.level.Level.OVERWORLD);
-			cubism$celestial = overworld != null ? CubeTime.celestial(overworld, SeamLayout.SPACE, ticks) : new Matrix3f();
+			double worldTicks = dev.cubism.space.SolarSystem.worldTicks(this.level, partialTicks);
+			Vec3 cam = camera.getPosition();
+			org.joml.Vector3f sunDir = dev.cubism.space.SolarSystem.sunDirectionFrom(cam.x, cam.y, cam.z);
+			cubism$celestial = dev.cubism.space.SolarSystem.celestialBasisFromSun(sunDir);
 			CubeSky.setCelestial(cubism$celestial);
-			CubeSky.extractInterplanetary(camera.getPosition());
+			CubeSky.extractInterplanetary(cam, worldTicks);
 			cubism$rainBrightness = 1.0F;
 			return;
 		}
@@ -277,11 +279,12 @@ public abstract class LevelRendererMixin {
 			CubeSky.reset();
 			return;
 		}
-		double ticks = this.level.getDayTime() + (this.level.tickRateManager().runsNormally() ? partialTicks : 0.0F);
-		cubism$celestial = CubeTime.celestial(layout, layout.regionOfX(Mth.floor(camera.getPosition().x)), ticks);
+		double worldTicks = dev.cubism.space.SolarSystem.worldTicks(this.level, partialTicks);
+		double planetTicks = CubeTime.planetTicks(this.level, worldTicks);
+		cubism$celestial = CubeTime.celestial(layout, layout.regionOfX(Mth.floor(camera.getPosition().x)), planetTicks);
 		CubeSky.setCelestial(cubism$celestial);
 		Entity body = camera.getEntity();
-		CubeSky.extract(this.level, camera.getPosition(), body == null ? camera.getPosition() : CubeFlight.timeFocus(body, partialTicks), ticks, partialTicks);
+		CubeSky.extract(this.level, camera.getPosition(), body == null ? camera.getPosition() : CubeFlight.timeFocus(body, partialTicks), worldTicks, planetTicks, partialTicks);
 		cubism$rainBrightness = 1.0F - this.level.getRainLevel(partialTicks);
 	}
 
@@ -297,10 +300,17 @@ public abstract class LevelRendererMixin {
 			original.call(buffer, modelView, projection, shader);
 			return;
 		}
+		boolean irisSky = CubeSky.irisPlanetSky();
+		float spaceVis = irisSky ? CubeSky.irisSpaceVisibility() : 1.0F;
+		if (irisSky) {
+			dev.cubism.client.render.SkyReflectionAtlas.capture(spaceVis, this.cubism$rainBrightness);
+		}
 		CubeSky.renderSpace(modelView, projection);
-		this.cubism$drawStars(modelView, projection, CubeSky.starMax(), setupFog);
-		CubeSky.renderOtherPlanets(modelView, projection, 1.0F);
-		CubeSky.renderAsteroidRing(modelView, projection, 1.0F);
+		if (!irisSky) {
+			this.cubism$drawStars(modelView, projection, CubeSky.starMax(), setupFog);
+		}
+		CubeSky.renderOtherPlanets(modelView, projection, spaceVis);
+		CubeSky.renderAsteroidRing(modelView, projection, spaceVis);
 		CubeSky.renderAir(modelView, projection);
 	}
 
@@ -316,7 +326,10 @@ public abstract class LevelRendererMixin {
 			GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO
 		);
 		RenderSystem.setShaderColor(brightness, brightness, brightness, brightness);
-		Matrix4f starMat = new Matrix4f(modelView).mul(new Matrix4f().rotate(new Quaternionf().setFromNormalized(cubism$celestial)));
+		Matrix3f starRot = CubeSky.starRotation();
+		Matrix4f starMat = starRot != null
+			? new Matrix4f(modelView).mul(new Matrix4f().rotate(new Quaternionf().setFromNormalized(starRot)))
+			: new Matrix4f(modelView);
 		this.starBuffer.bind();
 		this.starBuffer.drawWithShader(starMat, projection, GameRenderer.getPositionShader());
 		VertexBuffer.unbind();
@@ -341,7 +354,9 @@ public abstract class LevelRendererMixin {
 		CubeSky.renderSpace(frustumMatrix, projectionMatrix, spaceAlpha);
 		this.cubism$drawStars(frustumMatrix, projectionMatrix, spaceAlpha, setupFog);
 		CubeSky.renderOtherPlanets(frustumMatrix, projectionMatrix, spaceAlpha);
-		CubeSky.renderSun(frustumMatrix, projectionMatrix, 1.0F, spaceAlpha);
+		if (!CubeSky.interplanetary()) {
+			CubeSky.renderSun(frustumMatrix, projectionMatrix, 1.0F, spaceAlpha);
+		}
 		CubeSky.renderPlanet(frustumMatrix, projectionMatrix);
 	}
 
@@ -383,7 +398,9 @@ public abstract class LevelRendererMixin {
 	) {
 		if (cubism$celestial != null && CubeSky.active()) {
 			meshData.close();
-			CubeSky.renderSun(frustumMatrix, projectionMatrix, cubism$rainBrightness, 1.0F);
+			if (!CubeSky.interplanetary()) {
+				CubeSky.renderSun(frustumMatrix, projectionMatrix, cubism$rainBrightness, 1.0F);
+			}
 			return;
 		}
 		original.call(meshData);

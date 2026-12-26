@@ -12,6 +12,7 @@ import com.mojang.blaze3d.vertex.VertexFormat;
 import dev.cubism.client.SeamClient;
 import dev.cubism.cube.SeamLayout;
 import dev.cubism.seam.SeamInteraction;
+import dev.cubism.space.PlanetRegistry;
 import java.util.Arrays;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -24,30 +25,54 @@ import org.joml.Vector3f;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Vanilla cloud layers, one per face, that fold over the edges of the cube. Each layer stops at the wedge of its face.
- * The camera face and its four neighbors draw, each turned into the frame of the camera face.
+ * Dual-layer wrapping cube cloud decks (lower cumulus + high-altitude cirrus) that fold seamlessly over all 6
+ * cube faces, stopping cleanly at each face's wedge diagonal.
  */
 public final class CubeClouds {
-	private static final int CELL = 12;
-	private static final float THICKNESS = 4.0F;
 	private static final int SIZE = 64;
-	private static final double SPEED = 0.03;
-	private static final double COVERAGE = 0.27;
-	private static final long PATTERN_SEED = 0x636C6F7564L;
 	private static final double CENTER = 0.5;
+	private static final float UPPER_ALT_OFFSET = 42.0F;
 
 	static @Nullable ShaderInstance shader;
 
-	private static final @Nullable VertexBuffer[] BUFFERS = new VertexBuffer[SeamLayout.FACES.length];
-	private static final long[] KEYS = new long[SeamLayout.FACES.length];
-	private static @Nullable CloudStatus builtStatus;
+	private static final class CloudLayer {
+		final int cellSize;
+		final float thickness;
+		final double speed;
+		final double coverage;
+		final long seed;
+		final float opacity;
+		final float brightnessBoost;
+		final @Nullable VertexBuffer[] buffers = new VertexBuffer[SeamLayout.FACES.length];
+		final long[] keys = new long[SeamLayout.FACES.length];
+		boolean @Nullable [][] pattern;
+		int firstRow;
 
-	private static boolean @Nullable [][] pattern;
-	private static int firstRow;
+		CloudLayer(int cellSize, float thickness, double speed, double coverage, long seed, float opacity, float brightnessBoost) {
+			this.cellSize = cellSize;
+			this.thickness = thickness;
+			this.speed = speed;
+			this.coverage = coverage;
+			this.seed = seed;
+			this.opacity = opacity;
+			this.brightnessBoost = brightnessBoost;
+			Arrays.fill(this.keys, Long.MIN_VALUE);
+		}
 
-	static {
-		Arrays.fill(KEYS, Long.MIN_VALUE);
+		void close() {
+			for (int face = 0; face < this.buffers.length; face++) {
+				if (this.buffers[face] != null) {
+					this.buffers[face].close();
+					this.buffers[face] = null;
+				}
+			}
+			Arrays.fill(this.keys, Long.MIN_VALUE);
+		}
 	}
+
+	private static final CloudLayer LOWER = new CloudLayer(12, 4.0F, 0.030, 0.27, 0x636C6F7564L, 0.80F, 1.00F);
+	private static final CloudLayer UPPER = new CloudLayer(16, 1.8F, 0.048, 0.20, 0x736B79636972L, 0.44F, 1.08F);
+	private static @Nullable CloudStatus builtStatus;
 
 	private CubeClouds() {}
 
@@ -59,29 +84,70 @@ public final class CubeClouds {
 		if (layout == null || shader == null || status == CloudStatus.OFF) {
 			return false;
 		}
+		if (builtStatus != status) {
+			builtStatus = status;
+			Arrays.fill(LOWER.keys, Long.MIN_VALUE);
+			Arrays.fill(UPPER.keys, Long.MIN_VALUE);
+		}
+		PlanetRegistry.PlanetEntry planetEntry = PlanetRegistry.byDimension(level.dimension(), true);
+		int layers = planetEntry != null ? (planetEntry.hasClouds() ? planetEntry.cloudLayers() : 0) : 2;
+		if (layers <= 0) {
+			return false;
+		}
+		float tintR = 1.0F;
+		float tintG = 1.0F;
+		float tintB = 1.0F;
+		if (planetEntry != null && planetEntry.gasGiant()) {
+			int atmo = planetEntry.atmosphereColor();
+			tintR = ((atmo >> 16) & 0xFF) / 255.0F;
+			tintG = ((atmo >> 8) & 0xFF) / 255.0F;
+			tintB = (atmo & 0xFF) / 255.0F;
+		} else if (planetEntry != null && planetEntry.hazard() == PlanetRegistry.PlanetHazard.COLD) {
+			tintR = 0.88F;
+			tintG = 0.97F;
+			tintB = 1.00F;
+		}
+
+		boolean rendered = renderLayer(
+			LOWER, level, layout, poseStack, projectionMatrix, partialTicks,
+			camX, camY, camZ, cloudColor, status, bottomY, gameTime, tintR, tintG, tintB
+		);
+		if (layers >= 2) {
+			rendered |= renderLayer(
+				UPPER, level, layout, poseStack, projectionMatrix, partialTicks,
+				camX, camY, camZ, cloudColor, status, bottomY + UPPER_ALT_OFFSET, gameTime,
+				Math.min(1.0F, tintR * 1.04F), Math.min(1.0F, tintG * 1.04F), Math.min(1.0F, tintB * 1.06F)
+			);
+		}
+		return rendered;
+	}
+
+	private static boolean renderLayer(
+		CloudLayer layer, ClientLevel level, SeamLayout layout, PoseStack poseStack, Matrix4f projectionMatrix,
+		float partialTicks, double camX, double camY, double camZ, Vec3 cloudColor, CloudStatus status,
+		float bottomY, long gameTime, float tintR, float tintG, float tintB
+	) {
 		double height = Math.round((bottomY - layout.centerY - CENTER) / 1.5) * 1.5;
 		if (height < 1.5) {
 			return false;
 		}
-		int loopCells = (int) Math.round(8.0 * height / CELL);
+		int cellSize = layer.cellSize;
+		int loopCells = (int) Math.round(8.0 * height / cellSize);
 		if (loopCells <= 0) {
 			return false;
 		}
-		int rows = 2 * Mth.ceil(3.0 * height / CELL) + 2;
-		boolean[][] cells = pattern;
+		int rows = 2 * Mth.ceil(3.0 * height / cellSize) + 2;
+		boolean[][] cells = layer.pattern;
 		if (cells == null || cells.length != rows || cells[0].length != loopCells) {
-			cells = buildPattern(rows, loopCells);
-			pattern = cells;
-			firstRow = -rows / 2;
-			Arrays.fill(KEYS, Long.MIN_VALUE);
+			cells = buildPattern(rows, loopCells, layer.coverage, layer.seed);
+			layer.pattern = cells;
+			layer.firstRow = -rows / 2;
+			Arrays.fill(layer.keys, Long.MIN_VALUE);
 		}
-		if (builtStatus != status) {
-			builtStatus = status;
-			Arrays.fill(KEYS, Long.MIN_VALUE);
-		}
+
 		float fadeEnd = (float) (2.0 * height);
-		long loopTicks = Math.round(8.0 * height / SPEED);
-		double drift = (Math.floorMod(gameTime, loopTicks) + partialTicks) * SPEED;
+		long loopTicks = Math.max(1L, Math.round(8.0 * height / layer.speed));
+		double drift = (Math.floorMod(gameTime, loopTicks) + partialTicks) * layer.speed;
 		float layerY = (float) (layout.centerY + CENTER + height);
 		int cameraFace = layout.regionOfX(Mth.floor(camX));
 		Vec3 cameraPos = new Vec3(camX, camY, camZ);
@@ -91,28 +157,21 @@ public final class CubeClouds {
 		RenderSystem.enableBlend();
 		RenderSystem.defaultBlendFunc();
 		RenderSystem.enableDepthTest();
-		RenderSystem.depthMask(fancy);
+		RenderSystem.depthMask(fancy && layer == LOWER);
 		RenderSystem.disableCull();
 		RenderSystem.setShaderFogEnd(fadeEnd);
 
 		Matrix4f baseModelView = poseStack.last().pose();
-		dev.cubism.space.PlanetRegistry.PlanetEntry planetEntry = dev.cubism.space.PlanetRegistry.byDimension(level.dimension(), true);
-		float tintR = 1.0F;
-		float tintG = 1.0F;
-		float tintB = 1.0F;
-		if (planetEntry != null && planetEntry.gasGiant()) {
-			int atmo = planetEntry.atmosphereColor();
-			tintR = ((atmo >> 16) & 0xFF) / 255.0F;
-			tintG = ((atmo >> 8) & 0xFF) / 255.0F;
-			tintB = (atmo & 0xFF) / 255.0F;
-		}
-		for (int face = 0; face < BUFFERS.length; face++) {
+		for (int face = 0; face < layer.buffers.length; face++) {
 			int[] toCamera = layout.motion(face, cameraFace);
 			if (toCamera[4] == -1 && cameraFace != SeamLayout.SPACE) {
 				continue;
 			}
 			Vec3 faceColor = FaceLightmaps.cloudColor(level, layout, face, cloudColor, partialTicks);
-			RenderSystem.setShaderColor((float) faceColor.x * tintR, (float) faceColor.y * tintG, (float) faceColor.z * tintB, 0.8F);
+			float r = Math.min(1.0F, (float) faceColor.x * tintR * layer.brightnessBoost);
+			float g = Math.min(1.0F, (float) faceColor.y * tintG * layer.brightnessBoost);
+			float b = Math.min(1.0F, (float) faceColor.z * tintB * layer.brightnessBoost);
+			RenderSystem.setShaderColor(r, g, b, layer.opacity);
 			Vec3 camera = SeamInteraction.move(layout.motion(cameraFace, face), cameraPos);
 			double localX = camera.x - layout.offsetX(face);
 			double localZ = camera.z;
@@ -122,14 +181,14 @@ public final class CubeClouds {
 			double[] alongZ = patternAt(m, height, 0.0, 1.0);
 			double shiftX = gridShift(origin, alongX, drift);
 			double shiftZ = gridShift(origin, alongZ, drift);
-			int firstX = Mth.floor((-height - CELL - shiftX) / CELL);
-			int firstZ = Mth.floor((-height - CELL - shiftZ) / CELL);
+			int firstX = Mth.floor((-height - cellSize - shiftX) / cellSize);
+			int firstZ = Mth.floor((-height - cellSize - shiftZ) / cellSize);
 			long key = ((long) firstX << 32) ^ (firstZ & 0xFFFFFFFFL);
-			if (KEYS[face] != key || BUFFERS[face] == null || BUFFERS[face].isInvalid()) {
-				KEYS[face] = key;
-				rebuildFace(face, m, height, drift, shiftX, shiftZ, firstX, firstZ, cells, fancy);
+			if (layer.keys[face] != key || layer.buffers[face] == null || layer.buffers[face].isInvalid()) {
+				layer.keys[face] = key;
+				rebuildFace(layer, face, m, height, drift, shiftX, shiftZ, firstX, firstZ, cells, fancy);
 			}
-			VertexBuffer vb = BUFFERS[face];
+			VertexBuffer vb = layer.buffers[face];
 			if (vb == null || vb.isInvalid()) {
 				continue;
 			}
@@ -159,18 +218,20 @@ public final class CubeClouds {
 	}
 
 	private static void rebuildFace(
-		int face, int[] m, double height, double drift, double shiftX, double shiftZ,
+		CloudLayer layer, int face, int[] m, double height, double drift, double shiftX, double shiftZ,
 		int firstX, int firstZ, boolean[][] cells, boolean fancy
 	) {
-		if (BUFFERS[face] != null) {
-			BUFFERS[face].close();
-			BUFFERS[face] = null;
+		if (layer.buffers[face] != null) {
+			layer.buffers[face].close();
+			layer.buffers[face] = null;
 		}
+		int cellSize = layer.cellSize;
+		float thickness = layer.thickness;
 		boolean[] cloud = new boolean[SIZE * SIZE];
 		for (int b = firstZ; b < firstZ + SIZE; b++) {
 			for (int a = firstX; a < firstX + SIZE; a++) {
-				double[] center = patternAt(m, height, a * CELL + CELL / 2.0 + shiftX, b * CELL + CELL / 2.0 + shiftZ);
-				cloud[index(a, b)] = cell(cells, Mth.floor(center[0] / CELL), Mth.floor((center[1] - drift) / CELL));
+				double[] center = patternAt(m, height, a * cellSize + cellSize / 2.0 + shiftX, b * cellSize + cellSize / 2.0 + shiftZ);
+				cloud[index(a, b)] = cell(layer, cells, Mth.floor(center[0] / cellSize), Mth.floor((center[1] - drift) / cellSize));
 			}
 		}
 		try (ByteBufferBuilder bytes = new ByteBufferBuilder(1 << 18)) {
@@ -180,26 +241,24 @@ public final class CubeClouds {
 					if (!cloud[index(x, z)]) {
 						continue;
 					}
-					float x0 = x * CELL;
-					float x1 = x0 + CELL;
-					float z0 = z * CELL;
-					float z1 = z0 + CELL;
-					// Bottom
-					quad(builder, x0, 0.0F, z0, x1, 0.0F, z0, x1, 0.0F, z1, x0, 0.0F, z1, 0.7F);
+					float x0 = x * cellSize;
+					float x1 = x0 + cellSize;
+					float z0 = z * cellSize;
+					float z1 = z0 + cellSize;
+					quad(builder, x0, 0.0F, z0, x1, 0.0F, z0, x1, 0.0F, z1, x0, 0.0F, z1, 0.72F);
 					if (fancy) {
-						// Top
-						quad(builder, x0, THICKNESS, z1, x1, THICKNESS, z1, x1, THICKNESS, z0, x0, THICKNESS, z0, 1.0F);
+						quad(builder, x0, thickness, z1, x1, thickness, z1, x1, thickness, z0, x0, thickness, z0, 1.0F);
 						if (z == firstZ || !cloud[index(x, z - 1)]) {
-							quad(builder, x0, 0.0F, z0, x0, THICKNESS, z0, x1, THICKNESS, z0, x1, 0.0F, z0, 0.8F);
+							quad(builder, x0, 0.0F, z0, x0, thickness, z0, x1, thickness, z0, x1, 0.0F, z0, 0.82F);
 						}
 						if (z == firstZ + SIZE - 1 || !cloud[index(x, z + 1)]) {
-							quad(builder, x1, 0.0F, z1, x1, THICKNESS, z1, x0, THICKNESS, z1, x0, 0.0F, z1, 0.8F);
+							quad(builder, x1, 0.0F, z1, x1, thickness, z1, x0, thickness, z1, x0, 0.0F, z1, 0.82F);
 						}
 						if (x == firstX || !cloud[index(x - 1, z)]) {
-							quad(builder, x0, 0.0F, z1, x0, THICKNESS, z1, x0, THICKNESS, z0, x0, 0.0F, z0, 0.9F);
+							quad(builder, x0, 0.0F, z1, x0, thickness, z1, x0, thickness, z0, x0, 0.0F, z0, 0.90F);
 						}
 						if (x == firstX + SIZE - 1 || !cloud[index(x + 1, z)]) {
-							quad(builder, x1, 0.0F, z0, x1, THICKNESS, z0, x1, THICKNESS, z1, x1, 0.0F, z1, 0.9F);
+							quad(builder, x1, 0.0F, z0, x1, thickness, z0, x1, thickness, z1, x1, 0.0F, z1, 0.90F);
 						}
 					}
 				}
@@ -211,7 +270,7 @@ public final class CubeClouds {
 					vb.bind();
 					vb.upload(mesh);
 					VertexBuffer.unbind();
-					BUFFERS[face] = vb;
+					layer.buffers[face] = vb;
 				}
 			}
 		}
@@ -249,8 +308,8 @@ public final class CubeClouds {
 		return loop != 0.0 ? loop * (drift - origin[1]) : -(step[0] - origin[0]) * origin[0];
 	}
 
-	private static boolean cell(boolean[][] cells, int row, int column) {
-		int i = row - firstRow;
+	private static boolean cell(CloudLayer layer, boolean[][] cells, int row, int column) {
+		int i = row - layer.firstRow;
 		return i >= 0 && i < cells.length && cells[i][Math.floorMod(column, cells[i].length)];
 	}
 
@@ -258,11 +317,11 @@ public final class CubeClouds {
 		return Math.floorMod(x, SIZE) + Math.floorMod(z, SIZE) * SIZE;
 	}
 
-	private static boolean[][] buildPattern(int rows, int columns) {
-		RandomSource random = RandomSource.create(PATTERN_SEED);
+	private static boolean[][] buildPattern(int rows, int columns, double coverage, long seed) {
+		RandomSource random = RandomSource.create(seed);
 		boolean[][] cells = new boolean[rows][columns];
 		int filled = 0;
-		int target = (int) (COVERAGE * rows * columns);
+		int target = (int) (coverage * rows * columns);
 		while (filled < target) {
 			int centerRow = random.nextInt(rows);
 			int centerColumn = random.nextInt(columns);
@@ -292,12 +351,7 @@ public final class CubeClouds {
 	}
 
 	public static void close() {
-		for (int face = 0; face < BUFFERS.length; face++) {
-			if (BUFFERS[face] != null) {
-				BUFFERS[face].close();
-				BUFFERS[face] = null;
-			}
-		}
-		Arrays.fill(KEYS, Long.MIN_VALUE);
+		LOWER.close();
+		UPPER.close();
 	}
 }

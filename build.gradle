@@ -98,7 +98,7 @@ dependencies {
 	compileOnly "maven.modrinth:xaeros-world-map:SnQ4SoDe"
 	compileOnly "maven.modrinth:lithostitched:cZu4cHY3"
 	compileOnly "maven.modrinth:do-a-barrel-roll:Zj604q5O"
-	compileOnly "maven.modrinth:distanthorizons:BoqqUsRP"
+	compileOnly "maven.modrinth:distanthorizons:tEprc6zx"
 	compileOnly files("run/mods/sable-neoforge-1.21.1-2.0.6.jar")
 	compileOnly files(provider {
 		zipTree("run/mods/sable-neoforge-1.21.1-2.0.6.jar").matching {

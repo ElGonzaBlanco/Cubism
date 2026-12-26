@@ -420,5 +420,20 @@ public abstract class NoiseBasedChunkGeneratorMixin implements CubeSettings.Hold
 			}
 			Heightmap.primeHeightmaps(chunk, types);
 		}
+		var postLists = chunk.getPostProcessing();
+		var chunkPos = chunk.getPos();
+		for (int i = 0; i < postLists.length; i++) {
+			var list = postLists[i];
+			if (list == null || list.isEmpty()) {
+				continue;
+			}
+			int sectionY = chunk.getSectionYFromSectionIndex(i);
+			for (int j = list.size() - 1; j >= 0; j--) {
+				BlockPos pos = net.minecraft.world.level.chunk.ProtoChunk.unpackOffsetCoordinates(list.getShort(j), sectionY, chunkPos);
+				if (!layout.insideWedge(pos.getX(), pos.getY(), pos.getZ())) {
+					list.removeShort(j);
+				}
+			}
+		}
 	}
 }
